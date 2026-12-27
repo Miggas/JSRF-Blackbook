@@ -98,7 +98,6 @@ static struct {
     int showgraf, gsel, gdirty;            /* shown, the one picked (-1), changed and not saved */
     uint8_t *ghere;                        /* m43: what the mission shown does with each (JG_), 0 the ones not drawn */
     int gunused, nunused;                  /* m44: those it lists and never brings out: drawn too, how many */
-    int gonly;                             /* a change goes into the mission shown alone, not into all */
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked;
     char sname[16];                        /* the stage's name (Stg11) */
@@ -255,7 +254,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.gdirty = G.gonly = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
+        jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
     if (G.newid) { int i; for (i = 0; i < G.s.nmodel; i++) G.newid[i] = -1; }
@@ -3040,11 +3039,12 @@ static int graf_at(float mx, float my)
     return best;
 }
 
-static void graf_remove(int i, char *msg, size_t msgn)
+/* out of the mission shown, or (all) of every one that has it */
+static void graf_remove(int i, int all, char *msg, size_t msgn)
 {
     struct Undo *u;
-    int no, m = G.gonly ? graf_mis() : -1;
-    if (i < 0 || i >= G.graf.ntag || !G.ghere || !G.ghere[i]) return;
+    int no, n, m = all ? -1 : graf_mis();
+    if ((m < 0 && !all) || i < 0 || i >= G.graf.ntag || !G.ghere || !G.ghere[i]) return;
     if ((no = jg_needed(&G.graf, m, i)) >= 0) {
         snprintf(msg, msgn, "Can't remove it: mission %04d (%s) waits for graffiti to be sprayed, and needs at least one left.", no, jp_mission_name(no));
         return;
@@ -3053,8 +3053,12 @@ static void graf_remove(int i, char *msg, size_t msgn)
     u->graf = jg_state(&G.graf);
     if (!u->graf) return;
     G.nundo++;
+    n = jg_here(&G.graf, -1, i);
     jg_remove(&G.graf, m, i);
     graf_refresh();
+    if (all) snprintf(msg, msgn, "Removed from %s. Save to keep it.", n == 1 ? "the one mission that had it" : "every mission that had it");
+    else if (n > 1) snprintf(msg, msgn, "Removed from mission %04d only: %d other%s still ha%s it. Save to keep it.", G.misno[G.mis_sel], n - 1, n == 2 ? "" : "s", n == 2 ? "s" : "ve");
+    else snprintf(msg, msgn, "Removed from mission %04d. Save to keep it.", G.misno[G.mis_sel]);
     G.gdirty = 1; G.leave_ask = 0;
 }
 
@@ -3137,9 +3141,9 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (!strncmp(tok, "undo", 4)) ed_undo();
         else if (!strncmp(tok, "save", 4)) save_all(msg, msgn);
         else if (sscanf(tok, "graf %d", &k) == 1) { G.showgraf = 1; if (s3d_set_mission(k)) printf("no mission %d here\n", k); }   /* (tests) m42, m43 */
-        else if (sscanf(tok, "gonly %d", &k) == 1) G.gonly = k;
         else if (sscanf(tok, "gsel %d", &k) == 1) G.gsel = k;
-        else if (sscanf(tok, "gdel %d", &k) == 1) graf_remove(k, msg, msgn);
+        else if (sscanf(tok, "gdel %d", &k) == 1) graf_remove(k, 0, msg, msgn);
+        else if (sscanf(tok, "gdelall %d", &k) == 1) graf_remove(k, 1, msg, msgn);
         else if (!strncmp(tok, "graffiti", 8)) {
             char gt[128];
             mis_show();
@@ -3645,20 +3649,18 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         if (G.brush) brush_panel(ctx, row);             /* m38 */
 
         if (graf_on() && G.gsel >= 0 && G.gsel < G.graf.ntag) {   /* m42 */
-            int nm = jg_here(&G.graf, -1, G.gsel), was = G.gonly;
+            const int nm = jg_here(&G.graf, -1, G.gsel), g = G.gsel;
             nk_layout_row_dynamic(ctx, row - 6, 1);
-            nk_label(ctx, graf_text(G.gsel, t, sizeof t), NK_TEXT_LEFT);
-            if (nm > 1) {                               /* m43: where a change goes */
-                char all[48], one[48];
-                const char *items[2] = { all, one };
-                snprintf(all, sizeof all, "Change all %d missions with it", nm);
-                snprintf(one, sizeof one, "Change only mission %04d", G.misno[G.mis_sel]);
-                G.gonly = nk_combo(ctx, items, 2, was, (int)row - 6, nk_vec2(290, 100));
-            } else nk_label_colored(ctx, "In this mission only", NK_TEXT_LEFT, dim);
+            nk_label(ctx, graf_text(g, t, sizeof t), NK_TEXT_LEFT);
             if (G.ghere[G.gsel] != JG_SPRAY)            /* m44 */
                 nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Doesn't appear in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
-            nk_layout_row_dynamic(ctx, row - 4, 2);
-            if (nk_button_label(ctx, "Remove (Del)")) graf_remove(G.gsel, msg, msgn);
+            nk_layout_row_dynamic(ctx, row - 4, 1);
+            snprintf(t, sizeof t, nm > 1 ? "Remove from mission %04d (Del)" : "Remove (Del)", G.misno[G.mis_sel]);
+            if (nk_button_label(ctx, t)) graf_remove(g, 0, msg, msgn);
+            if (nm > 1) {                               /* m45: a button of its own, not a choice easy to miss */
+                snprintf(t, sizeof t, "Remove from all %d missions", nm);
+                if (nk_button_label(ctx, t)) graf_remove(g, 1, msg, msgn);
+            }
             if (nk_button_label(ctx, "Deselect (Esc)")) { G.gsel = -1; G.need = 1; }
         }
 
@@ -4013,7 +4015,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     if (KEYHIT(SDL_SCANCODE_DELETE)) { if (G.rpt >= 0) rail_delete_point(); else rail_delete(); }
                 }
-                if (graf_on() && G.gsel >= 0 && KEYHIT(SDL_SCANCODE_DELETE)) graf_remove(G.gsel, msg, msgn);   /* m42 */
+                if (graf_on() && G.gsel >= 0 && KEYHIT(SDL_SCANCODE_DELETE)) graf_remove(G.gsel, 0, msg, msgn);   /* m42 */
                 if (sel_ok && !ctrl && KEYHIT(SDL_SCANCODE_G)) obj_grab();
                 if (sel_ok && KEYHIT(SDL_SCANCODE_DELETE)) obj_delete();
                 if (obj_ok() == 2 && !ctrl && KEYHIT(SDL_SCANCODE_I)) obj_add_inside();
