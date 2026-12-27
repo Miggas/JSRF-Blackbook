@@ -95,7 +95,10 @@ static struct {
     JMission *msn;                         /* m29s: this stage's missions (by the stage number in their header) */
     int *misno;                            /* their numbers */
     JGraf graf;                            /* m42: their graffiti, read with them (jgraf.h) */
-    int showgraf, gset, gsel, gdirty;      /* shown, the set of missions shown, the one picked (-1), changed and not saved */
+    int showgraf, gsel, gdirty;            /* shown, the one picked (-1), changed and not saved */
+    uint8_t *ghere;                        /* m43: which are in the mission shown */
+    int gonly;                             /* a change goes into the mission shown alone, not into all */
+    int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked;
     char sname[16];                        /* the stage's name (Stg11) */
     int help;                              /* m29t: the shortcuts window open */
@@ -251,7 +254,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jg_free(&G.graf); G.gset = 0; G.gsel = -1; G.gdirty = 0;   /* m42 */
+        jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.gdirty = G.gonly = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
     if (G.newid) { int i; for (i = 0; i < G.s.nmodel; i++) G.newid[i] = -1; }
@@ -919,7 +922,7 @@ static void rail_lines(int k, const float f[3], const float r[3], const float u[
 /* m42: the graffiti's colours, by size, and whether they're drawn (not while painting surfaces or drawing rails: they'd be in the way) */
 static const uint8_t graf_col[6][3] = { {255,240,130}, {255,200,40}, {255,135,30}, {255,70,70}, {225,70,220}, {80,205,255} };
 static const uint8_t s_white[3] = { 255, 255, 255 };
-static int graf_on(void) { return G.showgraf && G.mis_done && !G.brush && !G.draw; }
+static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
 static void render(void)
 {
@@ -1026,7 +1029,7 @@ static void render(void)
                 const JTag *t = &G.graf.tag[i];
                 const uint8_t *cl = i == G.gsel ? s_white : graf_col[t->type];
                 int k, q;
-                if (t->set != G.gset || t->removed) continue;
+                if (!G.ghere[i]) continue;
                 for (k = 0; k < t->nv; k += 3) {
                     CV c[3];
                     float cp[9];
@@ -1161,7 +1164,7 @@ static void render(void)
             const uint8_t *cl = i == G.gsel ? s_white : graf_col[t->type];
             float v[6][3];
             int k, q;
-            if (t->set != G.gset || t->removed) continue;
+            if (!G.ghere[i]) continue;
             for (k = 0; k < 6; k++) for (q = 0; q < 3; q++) v[k][q] = t->p[q] + dm[k][q] * 5.0f;
             for (k = 0; k < 4; k++) {
                 line3(v[k], v[(k + 1) & 3], f, r, u, cl[0], cl[1], cl[2], 2);
@@ -1251,6 +1254,7 @@ static void ed_changed(int k)
     G.need = 1;
 }
 
+static void graf_refresh(void);
 static int ed_undo(void)
 {
     struct Undo *u;
@@ -1258,8 +1262,9 @@ static int ed_undo(void)
     if (!G.nundo) return 0;
     u = &G.undo[--G.nundo];
     if (u->graf) {                              /* m42: graffiti alone: the stage is as it was */
-        for (k = 0; k < G.graf.ntag; k++) G.graf.tag[k].removed = u->graf[k];
+        jg_set_state(&G.graf, u->graf);
         undo_free(u);
+        graf_refresh();
         G.gdirty = 1;
         G.leave_ask = 0;
         G.need = 1;
@@ -2947,11 +2952,64 @@ static int ed_save(char *msg, size_t msgn)
 
 /* ---- m42: the stage's graffiti (jgraf.h): shown, picked, removed ---- */
 
-static int graf_left(int set, int removed)      /* how many of a set are there, or were removed */
+/* the mission shown, in G.graf.mis: -1 one without graffiti */
+static int graf_mis(void)
+{
+    int i;
+    if (G.mis_sel < 0 || G.mis_sel >= G.nmis) return -1;
+    for (i = 0; i < G.graf.nmis; i++) if (G.graf.mis[i].no == G.misno[G.mis_sel]) return i;
+    return -1;
+}
+
+static void graf_refresh(void)                  /* the mission shown, or its graffiti, changed */
+{
+    int i, m = graf_mis();
+    if (!G.ghere) G.ghere = (uint8_t *)malloc((size_t)G.graf.ntag + 1);
+    if (!G.ghere) return;
+    for (i = 0; i < G.graf.ntag; i++) G.ghere[i] = m >= 0 && jg_here(&G.graf, m, i);
+    if (G.gsel >= G.graf.ntag || (G.gsel >= 0 && !G.ghere[G.gsel])) G.gsel = -1;
+    G.need = 1;
+}
+
+static int graf_count(int type)                 /* in the mission shown: of a size, or all (-1) */
 {
     int i, n = 0;
-    for (i = 0; i < G.graf.ntag; i++) n += G.graf.tag[i].set == set && !G.graf.tag[i].removed == !removed;
+    for (i = 0; G.ghere && i < G.graf.ntag; i++) n += G.ghere[i] && (type < 0 || G.graf.tag[i].type == type);
     return n;
+}
+
+static void mis_pick(int k)                     /* mission k of the stage's shown */
+{
+    if (k < 0 || k >= G.nmis) return;
+    G.mis_sel = k;
+    G.gsel = -1;
+    graf_refresh();
+}
+
+/* the stage's missions read and shown: the first time with what's most used */
+static void mis_show(void)
+{
+    static int once;
+    G.showmis = 1;
+    if (!once) { once = 1; G.showgraf = G.showmarks = G.showexit = G.showpick = G.showsoul = 1; }
+    if (!G.mis_done) {
+        int i, k = 0;
+        mis_load();
+        for (i = 0; i < G.nmis; i++)            /* the first with graffiti: Shibuya Terminal's own first is the title screen */
+            if (G.graf.nset && G.misno[i] == G.graf.mis[G.graf.set[0]].no) { k = i; break; }
+        mis_pick(k);
+    }
+    G.need = 1;
+}
+
+int s3d_set_mission(int no)
+{
+    int i;
+    if (!G.open) return -1;
+    mis_show();
+    G.mopen = G.mistab = 1;
+    for (i = 0; i < G.nmis; i++) if (G.misno[i] == no) { mis_pick(i); return 0; }
+    return -1;
 }
 
 /* the one under the mouse: its paint, or its arrow within 10 pixels; -1 none */
@@ -2965,7 +3023,7 @@ static int graf_at(float mx, float my)
         const JTag *t = &G.graf.tag[i];
         float d, f[3], r[3], u[3], c[3];
         int px, py;
-        if (t->set != G.gset || t->removed || ed_screen(t->p, &x, &y)) continue;
+        if (!G.ghere[i] || ed_screen(t->p, &x, &y)) continue;
         d = (x - mx) * (x - mx) + (y - my) * (y - my);
         if (d >= bd) continue;
         basis(f, r, u);                         /* not one behind a wall */
@@ -2980,27 +3038,26 @@ static int graf_at(float mx, float my)
 static void graf_remove(int i, char *msg, size_t msgn)
 {
     struct Undo *u;
-    int k, no;
-    if (i < 0 || i >= G.graf.ntag || G.graf.tag[i].removed) return;
-    if ((no = jg_needed(&G.graf, i)) >= 0) {
+    int no, m = G.gonly ? graf_mis() : -1;
+    if (i < 0 || i >= G.graf.ntag || !G.ghere || !G.ghere[i]) return;
+    if ((no = jg_needed(&G.graf, m, i)) >= 0) {
         snprintf(msg, msgn, "Can't remove it: mission %04d (%s) waits for graffiti to be sprayed, and needs at least one left.", no, jp_mission_name(no));
         return;
     }
     u = undo_new();
-    u->graf = (uint8_t *)malloc((size_t)G.graf.ntag);
+    u->graf = jg_state(&G.graf);
     if (!u->graf) return;
-    for (k = 0; k < G.graf.ntag; k++) u->graf[k] = (uint8_t)G.graf.tag[k].removed;
     G.nundo++;
-    G.graf.tag[i].removed = 1;
-    if (G.gsel == i) G.gsel = -1;
-    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+    jg_remove(&G.graf, m, i);
+    graf_refresh();
+    G.gdirty = 1; G.leave_ask = 0;
 }
 
 /* the missions whose lists changed written again. 0 done, else msg says what */
 static int graf_save(char *msg, size_t msgn)
 {
     char md[LPATH], dir[LPATH], p[LPATH], rel[64];
-    int i, n = 0, bad = 0, gone = 0;
+    int i, n = 0, bad = 0;
     const char *badf = "";
     if (media_dir(md) || !s_saver) { snprintf(msg, msgn, "The Mission folder wasn't found: the graffiti aren't saved."); return -1; }
     pjoin(dir, md, "Mission");
@@ -3016,13 +3073,12 @@ static int graf_save(char *msg, size_t msgn)
         else { n += r; jg_written(&G.graf, i); }
         free(b);
     }
-    for (i = 0; i < G.graf.ntag; i++) gone += G.graf.tag[i].removed;
     if (bad) {
         snprintf(msg, msgn, "Graffiti: %d mission file%s couldn't be written (%s): changed by something else, or in use?", bad, bad == 1 ? "" : "s", badf);
         return -1;
     }
     G.gdirty = 0;
-    snprintf(msg, msgn, "Graffiti saved in %d mission file%s: %d removed (the originals in mod_backups).", n, n == 1 ? "" : "s", gone);
+    snprintf(msg, msgn, "Graffiti saved in %d mission file%s (the originals in mod_backups).", n, n == 1 ? "" : "s");
     return 0;
 }
 
@@ -3039,15 +3095,14 @@ static int save_all(char *msg, size_t msgn)
     return r;
 }
 
-/* the set shown, by name */
-static const char *graf_set_name(int s, char *out, size_t n)
+/* mission k of the stage's, by name */
+static const char *mis_label(int k, char *out, size_t n)
 {
-    const JGMission *m = &G.graf.mis[G.graf.set[s]];
-    int i, story = 0, nm = 0;
-    for (i = 0; i < G.graf.ntag; i++) story |= G.graf.tag[i].set == s && G.graf.tag[i].id >= 0;
-    for (i = 0; i < G.graf.nmis; i++) nm += G.graf.mis[i].set == s;
-    if (story) snprintf(out, n, "Story (%d mission%s)", nm, nm == 1 ? "" : "s");
-    else snprintf(out, n, "%04d %s", m->no, jp_mission_name(m->no)[0] ? jp_mission_name(m->no) : m->no >= 3000 ? "Test run" : "");
+    char lb[96];
+    const int no = G.misno[k], g = jp_mission_group(no);
+    jp_mission_label(no, G.sname, lb, sizeof lb);
+    if (g >= 1 && g <= 9) snprintf(out, n, "%04d Ch. %d: %s", no, g, lb);
+    else snprintf(out, n, "%04d %s", no, lb);
     return out;
 }
 
@@ -3076,17 +3131,20 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (sscanf(tok, "copy %d", &k) == 1 && k >= 0 && k < G.s.nprop) ed_copy(k);
         else if (!strncmp(tok, "undo", 4)) ed_undo();
         else if (!strncmp(tok, "save", 4)) save_all(msg, msgn);
-        else if (sscanf(tok, "graf %d", &k) == 1) { mis_load(); G.showgraf = 1; G.gset = k; }   /* (tests) m42: the graffiti of set k */
+        else if (sscanf(tok, "graf %d", &k) == 1) { G.showgraf = 1; if (s3d_set_mission(k)) printf("no mission %d here\n", k); }   /* (tests) m42, m43 */
+        else if (sscanf(tok, "gonly %d", &k) == 1) G.gonly = k;
         else if (sscanf(tok, "gsel %d", &k) == 1) G.gsel = k;
         else if (sscanf(tok, "gdel %d", &k) == 1) graf_remove(k, msg, msgn);
         else if (!strncmp(tok, "graffiti", 8)) {
-            char gt[96];
-            mis_load();
-            for (j = 0; j < G.graf.nset; j++)
-                printf("set %d %s: %d here, %d removed\n", j, graf_set_name(j, gt, sizeof gt), graf_left(j, 0), graf_left(j, 1));
+            char gt[128];
+            mis_show();
+            for (j = 0; j < G.nmis; j++) {
+                mis_pick(j);
+                printf("%s: %d graffiti\n", mis_label(j, gt, sizeof gt), graf_count(-1));
+            }
             for (j = 0; j < G.graf.ntag; j++)
-                printf("%d set %d %s at %.0f %.0f %.0f, paint %d, in %d missions%s\n", j, G.graf.tag[j].set, graf_text(j, gt, sizeof gt), G.graf.tag[j].p[0],
-                       G.graf.tag[j].p[1], G.graf.tag[j].p[2], G.graf.tag[j].nv / 3, jg_missions(&G.graf, j), G.graf.tag[j].removed ? ", removed" : "");
+                printf("%d set %d %s at %.0f %.0f %.0f, paint %d, in %d missions\n", j, G.graf.tag[j].set, graf_text(j, gt, sizeof gt), G.graf.tag[j].p[0],
+                       G.graf.tag[j].p[1], G.graf.tag[j].p[2], G.graf.tag[j].nv / 3, jg_here(&G.graf, -1, j));
         }
         else if (sscanf(tok, "pick %d", &k) == 1) G.sel = k;
         else if (sscanf(tok, "pmove %d %f %f %f", &k, &a, &b2, &c) == 4 && k >= 0 && k < G.s.npiece) {
@@ -3205,7 +3263,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
                 printf("mission %04d %s: crowd %d, positions %d, warps %d, exits %d, teleporters %d, cans %d, souls %d, parked %d\n", G.misno[k3],
                        jp_mission_name(G.misno[k3]), ms->ped.npath, ms->nsp, ms->ndw, ms->nexit, ms->ntp, ms->npk, ms->nsoul, ms->ncar);
             }
-            G.showcars = G.showmis = G.showmarks = G.showped = G.showwarp = G.showexit = G.showpick = G.showsoul = G.showparked = 1;
+            mis_show(); G.showcars = G.showmarks = G.showped = G.showwarp = G.showexit = G.showpick = G.showsoul = G.showparked = 1;
         }
         else if (!strncmp(tok, "rtype ", 6)) { G.drawflag = (uint32_t)strtoul(tok + 6, NULL, 16); }
         else if (!strncmp(tok, "types", 5)) { int n[RC_N], k3; rails_count(n); for (k3 = 0; k3 < RC_N; k3++) printf("rails part %d: %d\n", k3, n[k3]); }
@@ -3546,13 +3604,13 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
     if (nk_begin(ctx, "Stage", nk_rect(x, y, cw, h), NK_WINDOW_BORDER)) {
         const struct nk_color dim = nk_rgb(150, 150, 160);
         nk_layout_row_template_begin(ctx, row);
-        nk_layout_row_template_push_static(ctx, 92);
+        nk_layout_row_template_push_static(ctx, 108);
         nk_layout_row_template_push_dynamic(ctx);
         nk_layout_row_template_end(ctx);
-        if (nk_button_label(ctx, "< Stages")) {
+        if (nk_button_label(ctx, G.mistab ? "< Missions" : "< Stages")) {
             if ((G.dirty || G.gdirty) && !G.leave_ask) {       /* m28: not without asking */
                 G.leave_ask = 1;
-                snprintf(msg, msgn, "Unsaved changes to %s: Save them, or press Stages again to leave without saving.", G.s.name);
+                snprintf(msg, msgn, "Unsaved changes to %s: Save them, or press the same button again to leave without saving.", G.s.name);
             } else back = 1;
         }
         nk_labelf(ctx, NK_TEXT_LEFT, "  %s%s", G.s.name, G.dirty || G.gdirty ? "  (unsaved)" : "");
@@ -3582,10 +3640,16 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         if (G.brush) brush_panel(ctx, row);             /* m38 */
 
         if (graf_on() && G.gsel >= 0 && G.gsel < G.graf.ntag) {   /* m42 */
-            int nm = jg_missions(&G.graf, G.gsel);
+            int nm = jg_here(&G.graf, -1, G.gsel), was = G.gonly;
             nk_layout_row_dynamic(ctx, row - 6, 1);
             nk_label(ctx, graf_text(G.gsel, t, sizeof t), NK_TEXT_LEFT);
-            nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, nm == 1 ? "In this mission only" : "The same in all %d missions", nm);
+            if (nm > 1) {                               /* m43: where a change goes */
+                char all[48], one[48];
+                const char *items[2] = { all, one };
+                snprintf(all, sizeof all, "Change all %d missions with it", nm);
+                snprintf(one, sizeof one, "Change only mission %04d", G.misno[G.mis_sel]);
+                G.gonly = nk_combo(ctx, items, 2, was, (int)row - 6, nk_vec2(290, 100));
+            } else nk_label_colored(ctx, "In this mission only", NK_TEXT_LEFT, dim);
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (nk_button_label(ctx, "Remove (Del)")) graf_remove(G.gsel, msg, msgn);
             if (nk_button_label(ctx, "Deselect (Esc)")) { G.gsel = -1; G.need = 1; }
@@ -3642,6 +3706,64 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             if (btn_on(ctx, G.dirty || G.gdirty ? "Save (Ctrl+S)" : "Saved", G.dirty || G.gdirty) && (G.dirty || G.gdirty)) save_all(msg, msgn);
         }
 
+        /* Mission: m43: its own section, the mission shown picked in it */
+        {
+            enum nk_collapse_states st = G.mopen ? NK_MAXIMIZED : NK_MINIMIZED;
+            int open = nk_tree_state_push(ctx, NK_TREE_TAB, "Mission", &st), was = G.mopen;
+            G.mopen = st == NK_MAXIMIZED;
+            if (G.mopen && !was && !G.mis_done) mis_show();
+            if (open) {
+            if (G.mis_done && G.nmis == 0) {
+                char md[LPATH];
+                nk_layout_row_dynamic(ctx, row - 10, 1);
+                nk_label_colored(ctx, media_dir(md) ? "No Mission folder found" : "No mission on this stage", NK_TEXT_LEFT, nk_rgb(255, 150, 120));
+            }
+            if (G.nmis > 0) {                           /* m29s: the stage's missions by number and name (GG Notebook) */
+                const char *items[128];
+                char lab[128][96];
+                int k3, n3 = G.nmis < 128 ? G.nmis : 128, sel;
+                const JMission *ms;
+                for (k3 = 0; k3 < n3; k3++) items[k3] = mis_label(k3, lab[k3], sizeof lab[k3]);
+                nk_layout_row_dynamic(ctx, row - 4, 1);
+                sel = nk_combo(ctx, items, n3, G.mis_sel, (int)row - 6, nk_vec2(420, 380));
+                if (sel != G.mis_sel) mis_pick(sel);
+                nk_layout_row_dynamic(ctx, row - 8, 1);
+                check(ctx, "Show it on the stage", &G.showmis);
+                snprintf(t, sizeof t, "Graffiti, by size (%d)", graf_count(-1));   /* m42 */
+                check(ctx, t, &G.showgraf);
+                for (k = 0; k < 6 && G.showgraf; k++) {  /* each size, with its colour */
+                    struct nk_rect b;
+                    if (!graf_count(k)) continue;
+                    nk_layout_row_template_begin(ctx, row - 10);
+                    nk_layout_row_template_push_static(ctx, 44);
+                    nk_layout_row_template_push_dynamic(ctx);
+                    nk_layout_row_template_end(ctx);
+                    b = nk_widget_bounds(ctx);
+                    nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(b.x + 30, b.y + 5, 10, b.h - 10), 2, nk_rgb(graf_col[k][0], graf_col[k][1], graf_col[k][2]));
+                    nk_spacing(ctx, 1);
+                    nk_labelf(ctx, NK_TEXT_LEFT, "%s: %d", jg_type[k], graf_count(k));
+                }
+                ms = &G.msn[G.mis_sel];
+                nk_layout_row_dynamic(ctx, row - 8, 1);
+                snprintf(t, sizeof t, "Crowd paths, pink (%d)", ms->ped.npath);
+                check(ctx, t, &G.showped);
+                snprintf(t, sizeof t, "Spawns, green (%d)", ms->nsp);
+                check(ctx, t, &G.showmarks);
+                snprintf(t, sizeof t, "Fall-out warps, purple (%d)", ms->ndw);
+                check(ctx, t, &G.showwarp);
+                snprintf(t, sizeof t, "Exits, red (%d)", ms->nexit + ms->ntp);
+                check(ctx, t, &G.showexit);
+                snprintf(t, sizeof t, "Spray cans (%d)", ms->npk);
+                check(ctx, t, &G.showpick);
+                snprintf(t, sizeof t, "Graffiti souls, white (%d)", ms->nsoul);
+                check(ctx, t, &G.showsoul);
+                snprintf(t, sizeof t, "Placed cars, blue (%d)", ms->ncar);
+                check(ctx, t, &G.showparked);
+            }
+            nk_tree_state_pop(ctx);
+            }
+        }
+
         /* View */
         if (nk_tree_push(ctx, NK_TREE_TAB, "View", NK_MAXIMIZED)) {
             nk_layout_row_dynamic(ctx, row - 6, 2);
@@ -3680,40 +3802,6 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     nk_layout_row_dynamic(ctx, row - 6, 1);
                 }
             }
-            if (G.mis_done && G.graf.nset) snprintf(t, sizeof t, "Graffiti (%d)", graf_left(G.gset, 0));   /* m42 */
-            else snprintf(t, sizeof t, "Graffiti");
-            if (check(ctx, t, &G.showgraf)) G.gsel = -1;
-            if (G.showgraf && !G.mis_done) { mis_load(); G.need = 1; }
-            if (G.showgraf && !G.graf.nset) {
-                char md[LPATH];
-                nk_layout_row_dynamic(ctx, row - 10, 1);
-                nk_label_colored(ctx, media_dir(md) ? "    No Mission folder found" : "    None on this stage", NK_TEXT_LEFT, nk_rgb(255, 150, 120));
-                nk_layout_row_dynamic(ctx, row - 6, 1);
-            } else if (G.showgraf) {
-                if (G.graf.nset > 1) {                   /* the story's, or a test run's or versus mode's own */
-                    const char *items[16];
-                    char lab[16][72];
-                    int n3 = G.graf.nset < 16 ? G.graf.nset : 16, s3;
-                    for (k = 0; k < n3; k++) items[k] = graf_set_name(k, lab[k], sizeof lab[k]);
-                    s3 = nk_combo(ctx, items, n3, G.gset, (int)row - 6, nk_vec2(340, 200));
-                    if (s3 != G.gset) { G.gset = s3; G.gsel = -1; G.need = 1; }
-                }
-                for (k = 0; k < 6; k++) {                /* each size, with its colour */
-                    struct nk_rect b;
-                    int j, n3 = 0;
-                    for (j = 0; j < G.graf.ntag; j++) n3 += G.graf.tag[j].set == G.gset && G.graf.tag[j].type == k && !G.graf.tag[j].removed;
-                    if (!n3) continue;
-                    nk_layout_row_template_begin(ctx, row - 10);
-                    nk_layout_row_template_push_static(ctx, 44);
-                    nk_layout_row_template_push_dynamic(ctx);
-                    nk_layout_row_template_end(ctx);
-                    b = nk_widget_bounds(ctx);
-                    nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(b.x + 30, b.y + 5, 10, b.h - 10), 2, nk_rgb(graf_col[k][0], graf_col[k][1], graf_col[k][2]));
-                    nk_spacing(ctx, 1);
-                    nk_labelf(ctx, NK_TEXT_LEFT, "%s: %d", jg_type[k], n3);
-                }
-                nk_layout_row_dynamic(ctx, row - 6, 1);
-            }
             snprintf(t, sizeof t, "Collision (%d triangles)", G.s.nct);
             check(ctx, t, &G.coll);
             if (G.coll) {                                /* each surface type, with its colour */
@@ -3733,55 +3821,12 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 }
                 nk_layout_row_dynamic(ctx, row - 6, 1);
             }
-            nk_tree_pop(ctx);
-        }
-
-        /* Traffic & missions */
-        if (nk_tree_push(ctx, NK_TREE_TAB, "Traffic & missions", NK_MINIMIZED)) {
-            int was = G.showcars, wm = G.showmis;
-            nk_layout_row_dynamic(ctx, row - 6, 1);
-            if (G.cars_done) snprintf(t, sizeof t, "Car routes, blue (%d)", G.cars.npath);
-            else snprintf(t, sizeof t, "Car routes, blue");
-            check(ctx, t, &G.showcars);
-            if (G.showcars && (!was || !G.cars_done)) { cars_load(); G.need = 1; }   /* m29r: or a new stage opened with it on */
-            if (G.mis_done) snprintf(t, sizeof t, "Mission data (%d mission%s here)", G.nmis, G.nmis == 1 ? "" : "s");
-            else snprintf(t, sizeof t, "Mission data");
-            check(ctx, t, &G.showmis);
-            if (G.showmis && (!wm || !G.mis_done)) { mis_load(); G.need = 1; }
-            if (G.showmis && G.mis_done && G.nmis == 0) {
-                char md[LPATH];
-                nk_layout_row_dynamic(ctx, row - 10, 1);
-                nk_label_colored(ctx, media_dir(md) ? "    No Mission folder found" : "    No mission on this stage", NK_TEXT_LEFT, nk_rgb(255, 150, 120));
-            }
-            if (G.showmis && G.nmis > 0) {              /* m29s: the stage's missions by number and name (GG Notebook) */
-                const char *items[128];
-                char lab[128][72];
-                int k3, n3 = G.nmis < 128 ? G.nmis : 128, sel;
-                const JMission *ms;
-                for (k3 = 0; k3 < n3; k3++) {
-                    snprintf(lab[k3], sizeof lab[k3], "%04d %s", G.misno[k3], jp_mission_name(G.misno[k3]));
-                    items[k3] = lab[k3];
-                }
-                if (G.mis_sel >= n3) G.mis_sel = 0;
-                nk_layout_row_dynamic(ctx, row - 4, 1);
-                sel = nk_combo(ctx, items, n3, G.mis_sel, (int)row - 6, nk_vec2(340, 320));
-                if (sel != G.mis_sel) { G.mis_sel = sel; G.need = 1; }
-                ms = &G.msn[G.mis_sel];
-                nk_layout_row_dynamic(ctx, row - 8, 1);
-                snprintf(t, sizeof t, "Crowd paths, pink (%d)", ms->ped.npath);
-                check(ctx, t, &G.showped);
-                snprintf(t, sizeof t, "Spawns, green (%d)", ms->nsp);
-                check(ctx, t, &G.showmarks);
-                snprintf(t, sizeof t, "Fall-out warps, purple (%d)", ms->ndw);
-                check(ctx, t, &G.showwarp);
-                snprintf(t, sizeof t, "Exits, red (%d)", ms->nexit + ms->ntp);
-                check(ctx, t, &G.showexit);
-                snprintf(t, sizeof t, "Spray cans (%d)", ms->npk);
-                check(ctx, t, &G.showpick);
-                snprintf(t, sizeof t, "Graffiti souls, white (%d)", ms->nsoul);
-                check(ctx, t, &G.showsoul);
-                snprintf(t, sizeof t, "Placed cars, blue (%d)", ms->ncar);
-                check(ctx, t, &G.showparked);
+            {
+                int was = G.showcars;
+                if (G.cars_done) snprintf(t, sizeof t, "Car routes, blue (%d)", G.cars.npath);
+                else snprintf(t, sizeof t, "Car routes, blue");
+                check(ctx, t, &G.showcars);
+                if (G.showcars && (!was || !G.cars_done)) { cars_load(); G.need = 1; }   /* m29r: or a new stage opened with it on */
             }
             nk_tree_pop(ctx);
         }

@@ -14,6 +14,7 @@ struct nk_context;
 int  s3d_open(const char *dir, const char *name, char *err, size_t errn);
 void s3d_close(void);
 int  s3d_is_open(void);
+int  s3d_set_mission(int number);          /* m43: opened for this mission of the stage's: 0, or -1 it isn't one */
 const JStage *s3d_stage(void);
 /* the controls (a Nuklear window at x, y, w, h) and the view beside them;
  * returns 1 when Back was pressed; msg gets news for the status line;

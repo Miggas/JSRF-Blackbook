@@ -13,7 +13,8 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and remove graffiti.
+- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Remove graffiti, from the whole story or from one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -68,11 +69,15 @@ What a rail is:
 
 Some plain railings in the game are marked as half-pipe edges too; without a half-pipe beside them it does nothing.
 
-**Graffiti.** Tick **Graffiti** to see where every graffiti of the stage goes, coloured by size. Click one and press **Remove** (Del) to take it out. The story's missions each have their own copy of the list, so a change goes into all of them; test runs and versus modes have their own graffiti, picked from the list under the tick. A mission that waits for graffiti to be sprayed keeps at least one.
-
 **Surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one face (a triangle). To paint more at once, set **A click takes** to the surface round it, up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
 
 **Save** (Ctrl+S) writes the stage, **Undo** is Ctrl+Z. **Export as .obj** writes its models, collision and rails to `stage_exports`.
+
+## Missions
+
+What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
+
+**Graffiti** are coloured by size. Click one and press **Remove** (Del) to take it out. The story's missions each have their own copy of a stage's graffiti, so a change goes into all of them, unless you choose to change only the one shown. A mission that waits for graffiti to be sprayed keeps at least one.
 
 ## Sounds and music
 

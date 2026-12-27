@@ -53,3 +53,8 @@ typedef struct {
 int  jp_mission_read(const uint8_t *b, size_t n, JMission *m);   /* 0 read, -1 not one */
 void jp_mission_free(JMission *m);
 const char *jp_mission_name(int number);                         /* from the GG Notebook's list, or "" */
+const char *jp_stage_title(const char *name, int custom);       /* a stage's (Stg11), or NULL */
+/* m43: how the missions are listed: by chapter, then test runs, tutorials and versus modes */
+int  jp_mission_group(int number);
+const char *jp_group_name(int group);
+const char *jp_mission_label(int number, const char *stage, char *out, size_t n);

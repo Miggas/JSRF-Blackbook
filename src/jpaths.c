@@ -1,6 +1,7 @@
 /* m29o: car routes and mission chains: see jpaths.h */
 #include "jpaths.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -365,4 +366,64 @@ const char *jp_mission_name(int number)
     size_t i;
     for (i = 0; i < sizeof s_mnames / sizeof s_mnames[0]; i++) if (s_mnames[i].no == number) return s_mnames[i].name;
     return "";
+}
+
+const char *jp_stage_title(const char *name, int custom)
+{
+    static const struct { const char *n, *t; } T[] = {
+        { "Stg00", "Garage" }, { "Stg10", "Shibuya Terminal" }, { "Stg11", "Chuo Street" },
+        { "Stg12", "Dogenzaka Hill" }, { "Stg13", "Hikage Street" }, { "Stg20", "Rokkaku-dai Heights" },
+        { "Stg21", "Tokyo Underground Sewage Facility" }, { "Stg22", "Kibogaoka Hill" },
+        { "Stg23", "The Bottom Point of Sewage Facility" }, { "Stg24", "The Fortified Residential Zone" },
+        { "Stg30", "99th Street" }, { "Stg31", "Sky Dinosaurian Square" },
+        { "Stg32", "The Future Site of Rokkaku Expo Stadium" }, { "Stg33", "Highway Zero" },
+        { "Stg34", "The Skyscraper District and Pharaoh Park" }, { "Stg50", "Showa Park" },
+        { "Stg51", "Raden Park" }, { "Stg52", "Tsuzura Park" },
+        { "Stg53", "Tokyo Underground Sewage Facility Regulatory District" },
+        { "Stg54", "Secondary Stadium of Rokkaku Expo" },
+    };
+    /* Stage/Custom: two maps seen once in the story; the others are partly
+     * copies of Shibuya Terminal or two maps together (cutscenes?) */
+    static const struct { const char *n, *t; } C[] = {
+        { "Stg40", "Gouji's Tower" }, { "Stg41", "The Site of Tokyo Line" },
+    };
+    size_t i;
+    if (custom) {
+        for (i = 0; i < sizeof C / sizeof C[0]; i++) if (!strcmp(name, C[i].n)) return C[i].t;
+        return NULL;
+    }
+    for (i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(name, T[i].n)) return T[i].t;
+    return NULL;
+}
+
+/* m43: the missions' groups, in the order they're listed */
+int jp_mission_group(int no)
+{
+    return no < 100 ? 0 : no < 1000 ? no / 100 : no < 2000 ? 13 : no < 3000 ? 12 : no < 3400 ? 10 : no < 4000 ? 11 : 13;
+}
+const char *jp_group_name(int g)
+{
+    static const char *const nm[] = { "Title and credits", "Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4", "Chapter 5", "Chapter 6",
+                                      "Chapter 7", "Chapter 8", "Chapter 9", "Test runs", "Tutorials", "Versus modes", "Others" };
+    return nm[g >= 0 && g <= 13 ? g : 13];
+}
+
+/* a mission within its group: the GG Notebook's name without what the group says already; without one, its stage's
+ * (the test runs by their hundreds: 30 Jet Graffiti, 31 Jet Tech, 32 Jet Dash, 33 Jet Flag) */
+const char *jp_mission_label(int no, const char *stage, char *out, size_t n)
+{
+    static const char *const run[4] = { "Jet Graffiti", "Jet Tech", "Jet Dash", "Jet Flag" };
+    const char *s = jp_mission_name(no), *t = jp_stage_title(stage, 0);
+    const char *const pre[] = { jp_group_name(jp_mission_group(no)), "Vs. Mode:", "Tutorial:" };
+    size_t i, l;
+    if (!t) t = jp_stage_title(stage, 1);
+    if (!t) t = stage;
+    if (no >= 3000 && no < 3400) { snprintf(out, n, "%s: %s", run[no / 100 - 30], t); return out; }
+    for (i = 0; i < 3; i++) {
+        l = strlen(pre[i]);
+        if (!strncmp(s, pre[i], l) && s[l] == ' ') { s += l + 1; break; }
+    }
+    snprintf(out, n, "%s", s[0] ? s : t);
+    if (out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 32);
+    return out;
 }

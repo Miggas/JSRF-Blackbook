@@ -57,10 +57,11 @@
 #include "jsnd.h"
 #include "jadx.h"
 #include "jcont.h"
+#include "jpaths.h"    /* m43: the missions' names */
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m42"
+#define TOOL_VERSION "m43"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -196,7 +197,7 @@ static void classify(Entry *e)
 
 /* m3c: the tabs shown (no All, Missions or Other; their files
  * aren't listed) */
-static const int TABS[] = { CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_SOUND };
+static const int TABS[] = { CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_MISSION, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_SOUND };
 #define NTABS ((int)(sizeof TABS / sizeof TABS[0]))
 static int s_tab = CAT_CHAR;
 
@@ -371,6 +372,49 @@ static void edit_path(char *out, const char *rel, int n)  /* where a texture is 
     pjoin(out, tdir(), nm);
 }
 
+/* m43: the missions: their numbers and stages (Media/Mission/mssnNNNN.bin, whose first four bytes are the stage's
+ * number: 1, 0, 2, 0 for Stg21) */
+typedef struct { int no; char stage[8]; } MisEnt;
+static MisEnt s_mis[1000];
+static int s_nmis;
+static void mission_cb(const char *nm, bool isdir, void *u)
+{
+    char p[LPATH];
+    uint8_t h[4];
+    FILE *f;
+    size_t n;
+    if (isdir || strlen(nm) != 12 || SDL_strncasecmp(nm, "mssn", 4) || SDL_strcasecmp(nm + 8, ".bin") || s_nmis >= 1000) return;
+    pjoin(p, (const char *)u, nm);
+    if (!(f = fopen(p, "rb"))) return;
+    n = fread(h, 1, 4, f);
+    fclose(f);
+    if (n != 4 || h[0] > 9 || h[1] || h[2] > 9 || h[3]) return;
+    s_mis[s_nmis].no = atoi(nm + 4);
+    snprintf(s_mis[s_nmis++].stage, sizeof s_mis[0].stage, "Stg%d%d", h[2], h[0]);
+}
+static int cmp_mission(const void *a, const void *b)     /* by group, then number */
+{
+    const int x = ((const MisEnt *)a)->no, y = ((const MisEnt *)b)->no, gx = jp_mission_group(x), gy = jp_mission_group(y);
+    return gx != gy ? gx - gy : x - y;
+}
+static void mission_list(void)
+{
+    char dir[LPATH];
+    s_nmis = 0;
+    game_path(dir, "Media/Mission");
+    if (is_dir(dir)) list_dir(dir, mission_cb, dir);
+    qsort(s_mis, (size_t)s_nmis, sizeof s_mis[0], cmp_mission);
+}
+/* what's typed in the search box: in its number, name, stage or group */
+static int mission_shown(int i)
+{
+    char nm[96], all[220];
+    if (!s_filter[0]) return 1;
+    snprintf(all, sizeof all, "%04d %s %s %s", s_mis[i].no, jp_mission_label(s_mis[i].no, s_mis[i].stage, nm, sizeof nm), s_mis[i].stage,
+             jp_group_name(jp_mission_group(s_mis[i].no)));
+    return SDL_strcasestr(all, s_filter) != NULL;
+}
+
 /* ---- scanning, on a thread ---- */
 
 typedef struct { char dir[LPATH]; char rel[512]; } Walk;
@@ -453,6 +497,7 @@ static int scan_thread(void *u)
     (void)tdir();                              /* m29v: the tool's folder, old ones moved in */
     pjoin(media, s_game, "Media");
     walk(media, "Media");
+    mission_list();                             /* m43 */
     SDL_AtomicSet(&s_scan_done, 1);
     SDL_AtomicSet(&s_scan_busy, 0);
     return 0;
@@ -1931,33 +1976,6 @@ static void stage_list(void)
     if (is_dir(dir)) list_dir(dir, stage_list_cb, NULL);
     qsort(s_stages, (size_t)s_nstages, sizeof s_stages[0], cmp_stage);
 }
-static const char *stage_title(const char *name, int custom)   /* the maps, by number */
-{
-    static const struct { const char *n, *t; } T[] = {
-        { "Stg00", "Garage" }, { "Stg10", "Shibuya Terminal" }, { "Stg11", "Chuo Street" },
-        { "Stg12", "Dogenzaka Hill" }, { "Stg13", "Hikage Street" }, { "Stg20", "Rokkaku-dai Heights" },
-        { "Stg21", "Tokyo Underground Sewage Facility" }, { "Stg22", "Kibogaoka Hill" },
-        { "Stg23", "The Bottom Point of Sewage Facility" }, { "Stg24", "The Fortified Residential Zone" },
-        { "Stg30", "99th Street" }, { "Stg31", "Sky Dinosaurian Square" },
-        { "Stg32", "The Future Site of Rokkaku Expo Stadium" }, { "Stg33", "Highway Zero" },
-        { "Stg34", "The Skyscraper District and Pharaoh Park" }, { "Stg50", "Showa Park" },
-        { "Stg51", "Raden Park" }, { "Stg52", "Showa Park" },
-        { "Stg53", "Tokyo Underground Sewage Facility Regulatory District" },
-        { "Stg54", "Secondary Stadium of Rokkaku Expo" },
-    };
-    /* Stage/Custom: two maps seen once in the story; the others are partly
-     * copies of Shibuya Terminal or two maps together (cutscenes?) */
-    static const struct { const char *n, *t; } C[] = {
-        { "Stg40", "Gouji's Tower" }, { "Stg41", "The Site of Tokyo Line" },
-    };
-    size_t i;
-    if (custom) {
-        for (i = 0; i < sizeof C / sizeof C[0]; i++) if (!strcmp(name, C[i].n)) return C[i].t;
-        return NULL;
-    }
-    for (i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(name, T[i].n)) return T[i].t;
-    return NULL;
-}
 static int s_stage_file = -1;             /* m26: a stage's file picked in the viewer, to open for its textures */
 /* m27: the stage editor, level 2: the stage's files rebuilt from their parts */
 static void open_stage(const char *name, int custom);
@@ -2146,6 +2164,56 @@ static void open_stage(const char *name, int custom)
     } else if (!s3d_is_open()) snprintf(s_msg, sizeof s_msg, "%s", err);
 }
 
+/* m43: a mission, on its stage (one in Stage/Custom, for some of the story's) */
+static void open_mission(int no)
+{
+    char name[16] = "";
+    int i;
+    for (i = 0; i < s_nmis; i++) if (s_mis[i].no == no) snprintf(name, sizeof name, "%s", s_mis[i].stage);
+    for (i = 0; i < s_nstages && strcmp(s_stages[i].name, name); i++) ;
+    if (i >= s_nstages) {
+        snprintf(s_msg, sizeof s_msg, "Mission %04d plays on %s, which isn't in Media/Stage.", no, name[0] ? name : "a stage");
+        return;
+    }
+    open_stage(name, s_stages[i].custom);
+    if (s_stage_view && s3d_is_open() && !s3d_set_mission(no)) {
+        char nm[96];
+        snprintf(s_msg, sizeof s_msg, "Mission %04d, %s: %s, on %s.", no, jp_group_name(jp_mission_group(no)), jp_mission_label(no, name, nm, sizeof nm), name);
+    }
+}
+
+static void mission_rows(struct nk_context *ctx, float row)
+{
+    int i, k;
+    for (i = 0; i < s_nmis; i = k) {
+        const int g = jp_mission_group(s_mis[i].no);
+        char lb[160], head[64], nm[96];
+        int n = 0;
+        for (k = i; k < s_nmis && jp_mission_group(s_mis[k].no) == g; k++) n += mission_shown(k);
+        if (!n) continue;
+        snprintf(head, sizeof head, "%s (%d)", jp_group_name(g), n);
+        if (nk_tree_push_id(ctx, NK_TREE_TAB, head, getenv("MT_OPEN") ? NK_MAXIMIZED : NK_MINIMIZED, 4300 + g)) {
+            int q, sel;
+            for (q = i; q < k; q++) {
+                if (!mission_shown(q)) continue;
+                sel = 0;
+                snprintf(lb, sizeof lb, "%04d  %s", s_mis[q].no, jp_mission_label(s_mis[q].no, s_mis[q].stage, nm, sizeof nm));
+                nk_layout_row_template_begin(ctx, row - 6);
+                nk_layout_row_template_push_dynamic(ctx);
+                nk_layout_row_template_push_static(ctx, 480);
+                nk_layout_row_template_end(ctx);
+                if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel)) open_mission(s_mis[q].no);
+                {
+                    const char *t = jp_stage_title(s_mis[q].stage, 0);
+                    if (!t) t = jp_stage_title(s_mis[q].stage, 1);
+                    nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(150, 150, 160), "%s%s%s", s_mis[q].stage, t ? "  " : "", t ? t : "");
+                }
+            }
+            nk_tree_pop(ctx);
+        }
+    }
+}
+
 static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
 {
     const float row = 30, top = 128;
@@ -2234,6 +2302,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
                 cnt[s_files[i].cat]++;
             }
             if (s_nstages > 0) cnt[CAT_STAGE] += s_nstages;
+            cnt[CAT_MISSION] = busy ? 0 : s_nmis;      /* m43 */
             SDL_UnlockMutex(s_mx);
             nk_layout_row_dynamic(ctx, row, NTABS);
             for (c = 0; c < NTABS; c++) {
@@ -2272,7 +2341,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
 
     /* the files: the tab's, in collapsible sections */
     thumbs_new_frame();                              /* m22 */
-    if (nk_begin(ctx, "Files", nk_rect(0, top, LW_FILES, (float)wh - top), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+    if (nk_begin_titled(ctx, "Files", s_tab == CAT_MISSION ? "Missions: search by name, number or stage" : "Files", nk_rect(0, top, s_tab == CAT_MISSION ? (float)ww : LW_FILES, (float)wh - top), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
         static int *view;
         static int capview;
         int nview = 0, k;
@@ -2282,7 +2351,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
             if (s_nstages < 0 && !busy) stage_list();
             for (i = 0; i < s_nstages; i++) {          /* one entry a stage, as the graffiti */
                 char lb[128];
-                const char *tt = stage_title(s_stages[i].name, s_stages[i].custom);
+                const char *tt = jp_stage_title(s_stages[i].name, s_stages[i].custom);
                 int sel = 0;
                 if (s_stages[i].custom && (!i || !s_stages[i - 1].custom)) {   /* Media/Stage/Custom's, after */
                     nk_layout_row_dynamic(ctx, row - 4, 1);
@@ -2294,6 +2363,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
                 if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel) && !busy) open_stage(s_stages[i].name, s_stages[i].custom);
             }
         }
+        if (s_tab == CAT_MISSION && s_game[0] && !busy) mission_rows(ctx, row);   /* m43 */
         SDL_LockMutex(s_mx);
         if (capview < s_nfiles) {
             capview = s_nfiles + 64;
@@ -2301,7 +2371,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         }
         for (i = 0; i < s_nfiles; i++) {
             const Entry *e = &s_files[i];
-            if (e->cat != s_tab) continue;
+            if (e->cat != s_tab || e->cat == CAT_MISSION) continue;   /* m43: a mission has no textures: its own list */
             if (e->cat == CAT_STAGE) {                 /* m26: a stage's files are under its one entry */
                 char nm[16];
                 if (jst_name_of(e->rel, nm, sizeof nm)) continue;
@@ -2357,13 +2427,14 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
                 nk_tree_pop(ctx);
             }
         }
-        if (!nview && s_nfiles && !(s_tab == CAT_STAGE && s_nstages > 0)) {
+        if (!nview && s_nfiles && !(s_tab == CAT_STAGE && s_nstages > 0) && !(s_tab == CAT_MISSION && s_nmis > 0)) {
             nk_layout_row_dynamic(ctx, row, 1);
             nk_label(ctx, "Nothing here.", NK_TEXT_LEFT);
         }
         SDL_UnlockMutex(s_mx);
     }
     nk_end(ctx);
+    if (s_tab == CAT_MISSION) return;                /* m43: the missions take the whole width */
 
     /* its textures */
     if (nk_begin(ctx, s_cur.ntex || !s_snd.n ? "Textures" : "Sounds", nk_rect(LW_FILES, top, LW_TEX, (float)wh - top), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
@@ -2719,6 +2790,10 @@ int main(int argc, char **argv)
             } else snprintf(s_msg, sizeof s_msg, "no %s", test_rel);
             printf("%s\n", s_msg);
             break;
+        }
+        if (shot && getenv("MT_MISSION") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {   /* (tests) m43 */
+            static int tried;
+            if (!tried) { tried = 1; open_mission(atoi(getenv("MT_MISSION"))); printf("%s\n", s_msg); if (!s_stage_view) break; }
         }
         if (shot && getenv("MT_STAGE") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done) && s_nfiles) {
             static int tried;                          /* m26 (tests): a stage in the viewer, MT_CAM "x,y,z,yaw,pitch", MT_LAYERS "vpcr" */

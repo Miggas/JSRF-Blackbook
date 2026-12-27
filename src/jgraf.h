@@ -14,7 +14,6 @@ typedef struct {
     int marks;              /* how many sprays it takes */
     int dat;                /* its paint's number in the .dat */
     int set;                /* the set of missions it's in (JGraf.set) */
-    int removed;
     float p[3];             /* where the game's arrow is */
     int v0, nv;             /* its paint: triangles, 3 points each, in JGraf.paint (nv 0: none read) */
 } JTag;
@@ -24,7 +23,7 @@ typedef struct {
     int no, set;
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; } *list;    /* its entries as read, and how many it has now */
-    struct JGEnt { uint8_t b[12]; int tag; } *ent; int nent;    /* tag: in JGraf.tag (-1: not a graffiti) */
+    struct JGEnt { uint8_t b[12]; int tag; uint8_t gone; } *ent; int nent;    /* tag: in JGraf.tag (-1: not a graffiti); gone: removed (m43: in this mission) */
     int need;               /* its script waits for this many sprayed (0: none) ... */
     uint32_t spawned;       /* ... among these lists */
 } JGMission;
@@ -38,8 +37,13 @@ typedef struct {
 
 int  jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t n);   /* 0 read, -1 not one */
 int  jg_paint_add(JGraf *g, int set, const uint8_t *b, size_t n);                       /* its .dat: how many read */
-int  jg_missions(const JGraf *g, int tag);          /* how many missions have it */
-int  jg_needed(const JGraf *g, int tag);            /* a mission that couldn't be played right without it, or -1 */
+/* mission m: its number in JGraf.mis; -1: every mission */
+int  jg_here(const JGraf *g, int m, int tag);       /* how many of them have it */
+int  jg_needed(const JGraf *g, int m, int tag);     /* the number of one that couldn't be played right without it, or -1 */
+void jg_remove(JGraf *g, int m, int tag);
+int  jg_gone(const JGraf *g, int m);                /* how many were removed since they were read */
+uint8_t *jg_state(const JGraf *g);                  /* what's removed where, to be put back with jg_set_state (malloc'd) */
+void jg_set_state(JGraf *g, const uint8_t *st);
 /* mission m's file (b, n) with the lists as they are now: removed ones after each list's end, so the
  * file keeps its size and the same ones back give the same file. 1 changed, 0 the same, -1 not as read */
 int  jg_write(const JGraf *g, int m, uint8_t *b, size_t n);

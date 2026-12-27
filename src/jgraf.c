@@ -88,6 +88,7 @@ int jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t 
             struct JGEnt *e = &m.ent[m.nent++];
             uint32_t r;
             memcpy(e->b, b + o + ENTRY * j, ENTRY);
+            e->gone = 0;
             r = u32(e->b + 8);
             e->tag = u32(e->b) == 0 && r && fits(n, r, 1, RECORD) ? tag_of(g, b + r, (int)u32(e->b + 4)) : -1;
         }
@@ -146,40 +147,73 @@ int jg_paint_add(JGraf *g, int set, const uint8_t *b, size_t n)
     return got;
 }
 
+/* the missions asked for */
+static int first(int m) { return m < 0 ? 0 : m; }
+static int last(const JGraf *g, int m) { return m < 0 ? g->nmis : m + 1; }
+
 static int in_mission(const JGMission *m, int tag)
 {
     int k;
-    for (k = 0; k < m->nent; k++) if (m->ent[k].tag == tag) return 1;
+    for (k = 0; k < m->nent; k++) if (m->ent[k].tag == tag && !m->ent[k].gone) return 1;
     return 0;
 }
 
-int jg_missions(const JGraf *g, int tag)
+int jg_here(const JGraf *g, int m, int tag)
 {
     int i, n = 0;
-    for (i = 0; i < g->nmis; i++) n += in_mission(&g->mis[i], tag);
+    for (i = first(m); i < last(g, m); i++) n += in_mission(&g->mis[i], tag);
     return n;
 }
 
-int jg_needed(const JGraf *g, int tag)
+int jg_needed(const JGraf *g, int mi, int tag)
 {
     int i, l, k;
     if ((uint32_t)g->tag[tag].id < 3) return -1;        /* the game doesn't count these */
-    for (i = 0; i < g->nmis; i++) {
+    for (i = first(mi); i < last(g, mi); i++) {
         const JGMission *m = &g->mis[i];
         int left = 0;
         if (!m->need || !in_mission(m, tag)) continue;
         for (l = 0; l < m->nlist && l < 32; l++)
             if (m->spawned >> l & 1)
                 for (k = 0; k < m->list[l].n; k++) {
-                    int t = m->ent[m->list[l].first + k].tag;
-                    left += t >= 0 && t != tag && !g->tag[t].removed && (uint32_t)g->tag[t].id >= 3;
+                    const struct JGEnt *e = &m->ent[m->list[l].first + k];
+                    left += e->tag >= 0 && e->tag != tag && !e->gone && (uint32_t)g->tag[e->tag].id >= 3;
                 }
         if (left < m->need) return m->no;
     }
     return -1;
 }
 
-static int kept(const JGraf *g, const struct JGEnt *e) { return e->tag < 0 || !g->tag[e->tag].removed; }
+void jg_remove(JGraf *g, int m, int tag)
+{
+    int i, k;
+    for (i = first(m); i < last(g, m); i++)
+        for (k = 0; k < g->mis[i].nent; k++) if (g->mis[i].ent[k].tag == tag) g->mis[i].ent[k].gone = 1;
+}
+
+int jg_gone(const JGraf *g, int m)
+{
+    int i, k, n = 0;
+    for (i = first(m); i < last(g, m); i++) for (k = 0; k < g->mis[i].nent; k++) n += g->mis[i].ent[k].gone;
+    return n;
+}
+
+uint8_t *jg_state(const JGraf *g)
+{
+    size_t n = 1;
+    int i, k;
+    uint8_t *st, *o;
+    for (i = 0; i < g->nmis; i++) n += (size_t)g->mis[i].nent;
+    o = st = (uint8_t *)malloc(n);
+    for (i = 0; st && i < g->nmis; i++) for (k = 0; k < g->mis[i].nent; k++) *o++ = g->mis[i].ent[k].gone;
+    return st;
+}
+
+void jg_set_state(JGraf *g, const uint8_t *st)
+{
+    int i, k;
+    for (i = 0; i < g->nmis; i++) for (k = 0; k < g->mis[i].nent; k++) g->mis[i].ent[k].gone = *st++;
+}
 
 int jg_write(const JGraf *g, int mi, uint8_t *b, size_t n)
 {
@@ -196,7 +230,7 @@ int jg_write(const JGraf *g, int mi, uint8_t *b, size_t n)
         for (pass = 0; pass < 2; pass++)
             for (k = 0; k < li->n; k++) {
                 const struct JGEnt *e = &m->ent[li->first + k];
-                if (kept(g, e) != !pass) continue;
+                if (e->gone != pass) continue;
                 if (memcmp(at, e->b, ENTRY)) { memcpy(at, e->b, ENTRY); changed = 1; }
                 at += ENTRY;
                 now += !pass;
@@ -211,7 +245,7 @@ void jg_written(JGraf *g, int mi)
     JGMission *m = &g->mis[mi];
     int l, k;
     for (l = 0; l < m->nlist; l++)
-        for (m->list[l].now = k = 0; k < m->list[l].n; k++) m->list[l].now += kept(g, &m->ent[m->list[l].first + k]);
+        for (m->list[l].now = k = 0; k < m->list[l].n; k++) m->list[l].now += !m->ent[m->list[l].first + k].gone;
 }
 
 void jg_free(JGraf *g)
