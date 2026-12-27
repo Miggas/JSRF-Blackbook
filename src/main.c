@@ -61,7 +61,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m45"
+#define TOOL_VERSION "m46"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -2067,7 +2067,8 @@ static int put_back(const char *rel)
     return 1;
 }
 
-/* m42: the stage's missions with an original kept: those whose first four bytes are its number (Stg11: 1, 0, 1, 0) */
+/* m42: the stage's missions with an original kept: those whose first four bytes are its number (Stg11: 1, 0, 1, 0).
+ * m46: and each one's .dat, which hasn't the number (the .bin is always changed with it) */
 struct mis_back { char dir[LPATH]; uint8_t st[4]; int n, bad; };
 static void mis_back_cb(const char *name, bool isdir, void *u)
 {
@@ -2076,16 +2077,21 @@ static void mis_back_cb(const char *name, bool isdir, void *u)
     uint8_t h[4];
     FILE *f;
     int ok, r;
-    if (isdir) return;
+    size_t l = strlen(name);
+    int k;
+    if (isdir || l < 5 || SDL_strcasecmp(name + l - 4, ".bin")) return;
     pjoin(p, m->dir, name);
     if (!(f = fopen(p, "rb"))) return;
     ok = fread(h, 1, 4, f) == 4 && !memcmp(h, m->st, 4);
     fclose(f);
     if (!ok) return;
-    snprintf(rel, sizeof rel, "Media/Mission/%s", name);
-    r = put_back(rel);
-    m->n += r > 0;
-    m->bad += r < 0;
+    for (k = 0; k < 2; k++) {
+        snprintf(rel, sizeof rel, "Media/Mission/%s", name);
+        if (k) memcpy(rel + strlen(rel) - 4, isupper((unsigned char)name[l - 1]) ? ".DAT" : ".dat", 4);
+        r = put_back(rel);
+        m->n += r > 0;
+        m->bad += r < 0;
+    }
 }
 
 static void stage_put_back(void)

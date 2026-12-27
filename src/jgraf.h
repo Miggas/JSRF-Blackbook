@@ -3,7 +3,10 @@
  * count each, of 12-byte entries: kind, id, where its record is) and
  * mssnNNNN.dat their paint, a mesh each on the wall. The missions of a stage
  * repeat the same ones, but for its test runs and versus modes, which have
- * sets of their own: here each is kept once, with the missions it's in. */
+ * sets of their own: here each is kept once, with the missions it's in.
+ * m46: one moved (jgplace.h) is another JTag: its missions' entries say which
+ * of the two they have, so undoing it, or saving it undone, gives the game's
+ * own bytes again. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +19,12 @@ typedef struct {
     int set;                /* the set of missions it's in (JGraf.set) */
     float p[3];             /* where the game's arrow is */
     int v0, nv;             /* its paint: triangles, 3 points each, in JGraf.paint (nv 0: none read) */
+    /* m46: all of its record that is a place in the world: see jgraf.c, `places` */
+    float *geo; int ngeo;
+    uint8_t has;            /* its other parts: 1 the outline, 2 the second box, 4 the matrix */
+    float mat[16];          /* its paint's matrix (rows, the place in the last) */
+    uint8_t moved;          /* since the files were read (jg_copy) */
+    uint32_t sum;           /* its paint's shape, to know it again in another mission's .dat */
 } JTag;
 
 typedef struct {
@@ -23,7 +32,14 @@ typedef struct {
     int no, set;
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; } *list;    /* its entries as read, and how many it has now */
-    struct JGEnt { uint8_t b[12]; int tag; uint8_t gone; } *ent; int nent;    /* tag: in JGraf.tag (-1: not a graffiti); gone: removed (m43: in this mission) */
+    struct JGEnt {
+        uint8_t b[12];
+        int tag;            /* in JGraf.tag (-1: not a graffiti): m46: another one once moved ... */
+        int filed;          /* ... than the one its file has */
+        uint8_t gone;       /* removed (m43: in this mission) */
+        uint8_t hasmat; float mat[16];      /* m46: its paint's matrix as read, from before the first change to it */
+        int tag0;           /* the one it was read as */
+    } *ent; int nent;
     int need;               /* its script waits for this many sprayed (0: none) ... */
     uint32_t spawned;       /* ... among these lists: those its script brings out (a bit each) */
     uint32_t locked;        /* m44: of these, the ones only shown: their paint stays, none can be sprayed (the fights and races) */
@@ -37,20 +53,33 @@ typedef struct {
 } JGraf;
 
 int  jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t n);   /* 0 read, -1 not one */
-int  jg_paint_add(JGraf *g, int set, const uint8_t *b, size_t n);                       /* its .dat: how many read */
+int  jg_paint_add(JGraf *g, int m, const uint8_t *b, size_t n);                         /* its .dat, for those not read yet: how many */
+const char *jg_paint_file(const JGraf *g, int m, char *out, size_t n);                  /* m46: its .dat's name */
+int  jg_paint_wanted(const JGraf *g, int m);        /* m46: whether mission m has any whose paint isn't read */
 /* mission m: its number in JGraf.mis; -1: every mission */
-int  jg_here(const JGraf *g, int m, int tag);       /* how many of them have it */
+int  jg_here(const JGraf *g, int m, int tag);       /* how many of them have it, wherever it is there */
+int  jg_placed(const JGraf *g, int tag);            /* m46: how many have it just where this one is */
+int  jg_same(const JGraf *g, int a, int b);         /* m46: the same graffiti, moved or not */
 /* m44: what mission m does with it: the file lists every graffiti of the stage, its script picks the lists it uses */
 enum { JG_NOT, JG_UNUSED, JG_LOCKED, JG_SPRAY };    /* not in it; listed, never brought out; its paint shown; to be sprayed */
 int  jg_use(const JGraf *g, int m, int tag);
 int  jg_needed(const JGraf *g, int m, int tag);     /* the number of one that couldn't be played right without it, or -1 */
 void jg_remove(JGraf *g, int m, int tag);
+/* m46: moved: a second one like tag, its number (-1 no memory); then the missions given it. jg_drop_last takes back the
+ * last made, once no mission has it */
+int  jg_copy(JGraf *g, int tag);
+void jg_drop_last(JGraf *g);
+void jg_put(JGraf *g, int m, int tag);              /* mission m has it where tag is (the ones it was removed from stay without) */
 int  jg_gone(const JGraf *g, int m);                /* how many were removed since they were read */
-uint8_t *jg_state(const JGraf *g);                  /* what's removed where, to be put back with jg_set_state (malloc'd) */
-void jg_set_state(JGraf *g, const uint8_t *st);
+typedef struct { int tag; uint8_t gone; } JGWas;
+JGWas *jg_state(const JGraf *g);                    /* what's removed and what's where, to be put back with jg_set_state (malloc'd) */
+void jg_set_state(JGraf *g, const JGWas *st);
 /* mission m's file (b, n) with the lists as they are now: removed ones after each list's end, so the
  * file keeps its size and the same ones back give the same file. 1 changed, 0 the same, -1 not as read */
 int  jg_write(const JGraf *g, int m, uint8_t *b, size_t n);
+/* m46: the same for its .dat, which only the moved ones change; jg_moved: whether it has any to write */
+int  jg_moved(const JGraf *g, int m);
+int  jg_write_paint(JGraf *g, int m, uint8_t *b, size_t n);
 void jg_written(JGraf *g, int m);                   /* it was saved */
 void jg_free(JGraf *g);
 extern const char *const jg_type[6];

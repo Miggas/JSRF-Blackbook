@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Remove graffiti, from the whole story or from one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Move and remove graffiti, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -77,7 +77,14 @@ Some plain railings in the game are marked as half-pipe edges too; without a hal
 
 What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
 
-**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one and press Del to take it out of the mission shown. The story's missions each have their own copy of a stage's graffiti, so it's still there in the others: **Remove from all missions** takes it out of the whole story. A mission that waits for graffiti to be sprayed keeps at least one.
+**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from.
+
+- **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
+- **Remove** (Del).
+
+It keeps its shape, so it needs a flat place as big as it is: it's red while part of it isn't on a surface. One made for a corner or a curve only fits another like it. Put it where the player can get to: the box moves with it.
+
+The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Put it here in all missions** and **Remove from all missions** do it for the whole story. A mission that waits for graffiti to be sprayed keeps at least one.
 
 ## Sounds and music
 
