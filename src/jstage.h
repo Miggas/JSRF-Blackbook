@@ -98,6 +98,8 @@ typedef struct {
     float *cp;
     uint32_t *cix;
     uint16_t *csurf;
+    int *ctid;                          /* m38: a collision triangle's own number, for undo: it keeps it when models are split */
+    int nctid;
     int *ctsi;                          /* m29i: a collision triangle's place in its model's triangle set as read */
     int ncmodels;
     /* grind rails: rail k's points are rp[rs[k] .. rs[k] + rn[k]) (3 floats each) */

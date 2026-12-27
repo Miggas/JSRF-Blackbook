@@ -61,7 +61,7 @@ What a rail is:
 
 Some plain railings in the game are marked as half-pipe edges too; without a half-pipe beside them it does nothing.
 
-**Collision** is coloured by surface: floor, wall, stairs, wallride, half-pipe, ceiling, ramp and so on.
+**Surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one triangle, the surface up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
 
 **Save** (Ctrl+S) writes the stage, **Undo** is Ctrl+Z. **Export as .obj** writes its models, collision and rails to `stage_exports`.
 

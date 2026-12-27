@@ -515,6 +515,9 @@ int jst_load(const char *dir, const char *name, JStage *s, char *err, size_t err
     s->nv = (int)b.p.n; s->p = (float *)b.p.p; s->uv = (float *)b.uv.p; s->col = (uint32_t *)b.col.p;
     s->nt = (int)b.ix.n / 3; s->ix = (uint32_t *)b.ix.p; s->ttex = (int *)b.ttex.p; s->tkind = (uint8_t *)b.tkind.p; s->tgroup = (int *)b.tg.p;
     s->ncv = (int)b.cp.n; s->cp = (float *)b.cp.p; s->nct = (int)b.cix.n / 3; s->cix = (uint32_t *)b.cix.p; s->csurf = (uint16_t *)b.cs.p; s->ctsi = (int *)b.cts.p;
+    s->ctid = (int *)malloc(sizeof(int) * (size_t)(s->nct + 1));
+    for (i = 0; s->ctid && i < s->nct; i++) s->ctid[i] = i;
+    s->nctid = s->nct;
     s->nrail = (int)b.rs.n; s->rs = (int *)b.rs.p; s->rn = (int *)b.rn.p; s->rflag = (uint32_t *)b.rf.p; s->nrp = (int)b.rp.n; s->rp = (float *)b.rp.p; s->rnrm = (float *)b.rnrm.p;
     for (i = 0; i < 3; i++) { s->lo[i] = 1e30f; s->hi[i] = -1e30f; }
     for (i = 0; i < s->ncv; i++)                 /* the box: the collision's (the skyline's far pieces aside) */
@@ -544,7 +547,7 @@ void jst_free(JStage *s)
     int i;
     for (i = 0; i < s->ntex; i++) free(s->tex[i].rgba);
     free(s->tex); free(s->p); free(s->uv); free(s->col); free(s->ix); free(s->ttex); free(s->tkind); free(s->tgroup);
-    free(s->cp); free(s->cix); free(s->csurf); free(s->ctsi); free(s->rs); free(s->rn); free(s->rflag); free(s->rp); free(s->rnrm);
+    free(s->cp); free(s->cix); free(s->csurf); free(s->ctsi); free(s->ctid); free(s->rs); free(s->rn); free(s->rflag); free(s->rp); free(s->rnrm);
     for (i = 0; i < s->nprop; i++) free(s->props[i].local);
     free(s->props);
     for (i = 0; i < s->npiece; i++) { free(s->pieces[i].v); free(s->pieces[i].t); free(s->pieces[i].cm); free(s->pieces[i].rail); }
@@ -933,7 +936,7 @@ int jst_piece_copy(JStage *s, const int *set, int n)
                 || grow(&s->cix, sizeof(uint32_t) * 3 * (size_t)(nct0 + cm->nt)) || grow(&s->csurf, sizeof(uint16_t) * (size_t)(nct0 + cm->nt))
                 || grow(&s->cmodels, sizeof(JSCModel) * (size_t)(nci + 1)) || grow(&s->cpiece, sizeof(int) * (size_t)(nci + 1))
                 || (s->ctpiece && grow(&s->ctpiece, sizeof(int) * (size_t)(nct0 + cm->nt)))
-                || grow(&s->ctsi, sizeof(int) * (size_t)(nct0 + cm->nt)))
+                || grow(&s->ctsi, sizeof(int) * (size_t)(nct0 + cm->nt)) || grow(&s->ctid, sizeof(int) * (size_t)(nct0 + cm->nt)))
                 return -1;
             cm = &s->cmodels[ci];
             memcpy(s->cp + (size_t)ncv0 * 3, s->cp + (size_t)cm->v0 * 3, sizeof(float) * 3 * (size_t)cm->nv);
@@ -942,6 +945,7 @@ int jst_piece_copy(JStage *s, const int *set, int n)
             memcpy(s->csurf + nct0, s->csurf + cm->t0, sizeof(uint16_t) * (size_t)cm->nt);
             if (s->ctpiece) for (q = 0; q < cm->nt; q++) s->ctpiece[nct0 + q] = np;
             memcpy(s->ctsi + nct0, s->ctsi + cm->t0, sizeof(int) * (size_t)cm->nt);
+            for (q = 0; q < cm->nt; q++) s->ctid[nct0 + q] = s->nctid++;
             ncm = &s->cmodels[nci];
             ncm->area = cm->area; ncm->v0 = ncv0; ncm->nv = cm->nv; ncm->t0 = nct0; ncm->nt = cm->nt; ncm->src = ci; ncm->part = cm->part;
             s->ncv = ncv0 + cm->nv;
@@ -1169,8 +1173,8 @@ int jst_cmodel_split(JStage *s, int ci, const uint8_t *take, int to)
     {
         uint32_t *ix = (uint32_t *)malloc(sizeof(uint32_t) * 3 * (size_t)cm->nt);
         uint16_t *sf = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)cm->nt);
-        int *tp = (int *)malloc(sizeof(int) * (size_t)cm->nt), *ts = (int *)malloc(sizeof(int) * (size_t)cm->nt), o = 0, pass;
-        if (!ix || !sf || !tp || !ts) { free(ix); free(sf); free(tp); free(ts); return -1; }
+        int *tp = (int *)malloc(sizeof(int) * (size_t)cm->nt), *ts = (int *)malloc(sizeof(int) * (size_t)cm->nt), *id = (int *)malloc(sizeof(int) * (size_t)cm->nt), o = 0, pass;
+        if (!ix || !sf || !tp || !ts || !id) { free(ix); free(sf); free(tp); free(ts); free(id); return -1; }
         for (pass = 0; pass < 2; pass++)
             for (i = 0; i < cm->nt; i++) {
                 int t = cm->t0 + i;
@@ -1179,13 +1183,15 @@ int jst_cmodel_split(JStage *s, int ci, const uint8_t *take, int to)
                 sf[o] = s->csurf[t];
                 tp[o] = s->ctpiece ? s->ctpiece[t] : -1;
                 ts[o] = s->ctsi[t];
+                id[o] = s->ctid[t];
                 o++;
             }
         memcpy(s->cix + (size_t)cm->t0 * 3, ix, sizeof(uint32_t) * 3 * (size_t)cm->nt);
         memcpy(s->csurf + cm->t0, sf, sizeof(uint16_t) * (size_t)cm->nt);
         if (s->ctpiece) memcpy(s->ctpiece + cm->t0, tp, sizeof(int) * (size_t)cm->nt);
         memcpy(s->ctsi + cm->t0, ts, sizeof(int) * (size_t)cm->nt);
-        free(ix); free(sf); free(tp); free(ts);
+        memcpy(s->ctid + cm->t0, id, sizeof(int) * (size_t)cm->nt);
+        free(ix); free(sf); free(tp); free(ts); free(id);
     }
     nt0 = cm->t0 + cm->nt - n;
     memcpy(s->cp + (size_t)nv0 * 3, s->cp + (size_t)cm->v0 * 3, sizeof(float) * 3 * (size_t)cm->nv);

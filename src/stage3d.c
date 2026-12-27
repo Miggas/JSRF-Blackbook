@@ -71,6 +71,7 @@ static struct {
     uint8_t kprev[SDL_NUM_SCANCODES];
     struct Undo {
         int n; float (*r)[12]; uint8_t *rm; int np; float (*pc)[4]; uint8_t *prm;
+        uint16_t *surf; int nsurf;             /* m38: by the triangles' own numbers */
         int nr; struct RailWas { int rs, rn; uint32_t flag; uint8_t state; } *rail;   /* m34 */
     } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
@@ -100,6 +101,10 @@ static struct {
     int rsel, rpt;                         /* m34: the rail picked and its point (-1 none) */
     int rdrag;                             /* its point dragged: 1 pressed, 2 moving */
     int hrail;                             /* the rail under the mouse (-1) */
+    int surfsaved;                         /* m38: the files have surfaces painted here */
+    int brush, btype, bhow;                /* m38: surfaces painted: on, the type (jst_surf's), what a click takes (BR_) */
+    int *cadj;                             /* a collision triangle's neighbour across each edge (3 each, -1 none) */
+    uint8_t *cmark; int nmark, bat;        /* what a click would take, for the triangle bat (-1 none) */
     uint16_t *rb;                          /* the rail seen at each pixel, +1 */
     int rbytype;                          /* m32: rails drawn by what they are */
     int draw, dn, dok, dsnap;              /* m29j: the grind tool: on, its points, a point under the mouse, snapped (1 corner, 2 edge) */
@@ -115,7 +120,22 @@ static struct {
 } G;
 
 static void ed_box(int k, float lo[3], float hi[3]);
-static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); }
+static void surf_count(void)                    /* how many triangles of each surface */
+{
+    int k;
+    memset(G.scount, 0, sizeof G.scount);
+    for (k = 0; k < G.s.nct; k++) G.scount[jst_surf_index(G.s.csurf[k])]++;
+}
+enum { BR_TRI, BR_FACE, BR_PART };              /* m38: a click paints a triangle; the surface round it, up to a sharp edge or another type; every one joined to it */
+static void brush_reset(void)                   /* the triangles or their types changed */
+{
+    free(G.cadj); G.cadj = NULL;
+    free(G.cmark); G.cmark = NULL;
+    G.nmark = 0; G.bat = -1;
+}
+static void pset_clear(void);
+static void rail_pick(int r);
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -287,8 +307,9 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.coll = 0;
     G.rail = 1;
     G.rbytype = 1;                              /* m32 */
-    memset(G.scount, 0, sizeof G.scount);
-    for (k = 0; k < G.s.nct; k++) G.scount[jst_surf_index(G.s.csurf[k])]++;
+    surf_count();
+    G.surfsaved = 0;
+    G.brush = 0; G.btype = jst_surf_index(32); G.bhow = BR_FACE; G.bat = -1;   /* m38 */
     for (k = 0; k < JST_NSURF; k++) G.surf[k] = 1;
     G.vv = (float *)malloc(sizeof(float) * 3 * (size_t)(G.s.nv + 1));
     G.cv = (float *)malloc(sizeof(float) * 3 * (size_t)(G.s.ncv + 1));
@@ -313,6 +334,7 @@ void s3d_close(void)
         if (G.list0) for (k = 0; k < G.nlists0; k++) free(G.list0[k]);
         free(G.list0); free(G.nlist0);
         G.rmap = NULL; G.list0 = NULL; G.nlist0 = NULL;
+        brush_reset();
         free(G.pset); free(G.inset); G.pset = NULL; G.inset = NULL; G.npset = G.cpset = 0;
         G.ctm = NULL; G.cm0 = NULL; G.tset0 = NULL; G.cabox0 = NULL; G.pyaw_saved = NULL;
         G.nundo = 0;
@@ -970,6 +992,10 @@ static void render(void)
                 }
                 if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
                 l = shade(G.s.cp + ix[0] * 3, G.s.cp + ix[1] * 3, G.s.cp + ix[2] * 3, 0.45f, 1.0f);
+                if (G.brush && G.cmark && G.cmark[i] && G.s.csurf[i] != jst_surf[G.btype].flag) {   /* m38: what a click would paint: white */
+                    emit(c, NULL, 255, 255, 255, over ? 2 : 0, ID_OF(ID_COLL, i));
+                    continue;
+                }
                 emit(c, NULL, (uint8_t)(jst_surf[s].r * l), (uint8_t)(jst_surf[s].g * l), (uint8_t)(jst_surf[s].b * l),
                      over ? 2 : 0, ID_OF(ID_COLL, i));
             }
@@ -1144,7 +1170,10 @@ static void ed_snap(void)                       /* the props as they are, before
     u->prm = (uint8_t *)malloc((size_t)u->np + 1);
     u->nr = G.s.rstate ? G.s.nrail : 0;
     u->rail = (struct RailWas *)malloc(sizeof *u->rail * (size_t)(u->nr + 1));
-    if (!u->r || !u->rm || !u->pc || !u->prm || !u->rail) { undo_free(u); return; }
+    u->nsurf = G.s.ctid ? G.s.nctid : 0;
+    u->surf = (uint16_t *)calloc((size_t)u->nsurf + 1, sizeof(uint16_t));
+    if (!u->r || !u->rm || !u->pc || !u->prm || !u->rail || !u->surf) { undo_free(u); return; }
+    for (k = 0; k < G.s.nct && u->nsurf; k++) u->surf[G.s.ctid[k]] = G.s.csurf[k];
     for (k = 0; k < u->nr; k++) {
         u->rail[k].rs = G.s.rs[k]; u->rail[k].rn = G.s.rn[k]; u->rail[k].flag = G.s.rflag[k]; u->rail[k].state = G.s.rstate[k];
     }
@@ -1197,6 +1226,9 @@ static int ed_undo(void)
     for (k = u->np; k < G.s.npiece; k++)        /* m29g: copies made after it: gone again */
         if (!G.s.pieces[k].removed) { G.s.pieces[k].removed = 1; jst_piece_update(&G.s, k); }
     for (k = 0; k < G.s.nrail; k++) jst_rail_update(&G.s, k);
+    for (k = 0; k < G.s.nct && u->nsurf; k++) if (G.s.ctid[k] < u->nsurf) G.s.csurf[k] = u->surf[G.s.ctid[k]];
+    surf_count();
+    brush_reset();
     undo_free(u);
     rail_check();
     if (G.sel >= 0 && G.s.props[G.sel].removed) G.sel = -1;
@@ -1436,6 +1468,133 @@ static void draw_finish(void)
         if (r >= 0) { G.s.rflag[r] = G.drawflag; rail_changed(); }
     }
     G.dn = 0;
+    G.need = 1;
+}
+
+/* ---- m38: surfaces painted: the type of the collision's triangles changed by clicking ---- */
+
+typedef struct { int64_t lo, hi; int t, e; } BEdge;     /* an edge by its two places in the stage, the lower first */
+static int bedge_cmp(const void *a, const void *b)
+{
+    const BEdge *x = (const BEdge *)a, *y = (const BEdge *)b;
+    if (x->lo != y->lo) return x->lo < y->lo ? -1 : 1;
+    if (x->hi != y->hi) return x->hi < y->hi ? -1 : 1;
+    return 0;
+}
+static int64_t place_key(const float *p)                /* within a twentieth of a unit: the same place */
+{
+    int64_t k = 0;
+    int q;
+    for (q = 0; q < 3; q++) k = k << 21 | (llrintf(p[q] * 20.0f) & 0x1FFFFF);
+    return k;
+}
+static void ct_normal(int t, float n[3])
+{
+    const float *a = G.s.cp + G.s.cix[t * 3] * 3, *b = G.s.cp + G.s.cix[t * 3 + 1] * 3, *c = G.s.cp + G.s.cix[t * 3 + 2] * 3;
+    float u[3], v[3], L;
+    int q;
+    for (q = 0; q < 3; q++) { u[q] = b[q] - a[q]; v[q] = c[q] - a[q]; }
+    n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+    L = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (L > 0) for (q = 0; q < 3; q++) n[q] /= L;
+}
+static int ct_gone(int t)                               /* its piece was deleted */
+{
+    int cm = G.ctm ? G.ctm[t] : -1, pk = cm >= 0 && G.s.cpiece ? G.s.cpiece[cm] : -1;
+    return pk >= 0 && G.s.pieces[pk].removed;
+}
+
+/* which triangles meet at each edge (two; of more, the first two). 0 done */
+static int brush_adjacent(void)
+{
+    BEdge *e;
+    int n = G.s.nct * 3, i, k;
+    if (G.cadj) return 0;
+    G.cadj = (int *)malloc(sizeof(int) * (size_t)(n + 1));
+    e = (BEdge *)malloc(sizeof *e * (size_t)(n + 1));
+    if (!G.cadj || !e) { free(e); free(G.cadj); G.cadj = NULL; return -1; }
+    for (i = 0; i < G.s.nct; i++)
+        for (k = 0; k < 3; k++) {
+            int64_t a = place_key(G.s.cp + G.s.cix[i * 3 + k] * 3), b = place_key(G.s.cp + G.s.cix[i * 3 + (k + 1) % 3] * 3);
+            BEdge *x = &e[i * 3 + k];
+            x->lo = a < b ? a : b; x->hi = a < b ? b : a; x->t = i; x->e = k;
+            G.cadj[i * 3 + k] = -1;
+        }
+    qsort(e, (size_t)n, sizeof *e, bedge_cmp);
+    for (i = 0; i + 1 < n; i++)
+        if (!bedge_cmp(&e[i], &e[i + 1])) {
+            G.cadj[e[i].t * 3 + e[i].e] = e[i + 1].t;
+            G.cadj[e[i + 1].t * 3 + e[i + 1].e] = e[i].t;
+            i++;
+        }
+    free(e);
+    return 0;
+}
+
+/* what a click on triangle t would paint, marked */
+static void brush_mark(int t)
+{
+    int *q, h = 0, n = 0, k;
+    if (t == G.bat) return;
+    if (!G.cmark) G.cmark = (uint8_t *)malloc((size_t)G.s.nct + 1);
+    G.bat = t;
+    G.nmark = 0;
+    G.need = 1;
+    if (!G.cmark) return;
+    memset(G.cmark, 0, (size_t)G.s.nct);
+    if (t < 0 || ct_gone(t)) return;
+    q = (int *)malloc(sizeof(int) * (size_t)(G.s.nct + 1));
+    if (!q || brush_adjacent()) { free(q); return; }
+    G.cmark[q[n++] = t] = 1;
+    while (h < n && G.bhow != BR_TRI) {
+        float a[3], b[3];
+        int c = q[h++];
+        ct_normal(c, a);
+        for (k = 0; k < 3; k++) {
+            int o = G.cadj[c * 3 + k];
+            if (o < 0 || G.cmark[o] || ct_gone(o)) continue;
+            if (G.bhow == BR_FACE) {            /* the same type, bending less than 30 degrees at the edge */
+                ct_normal(o, b);
+                if (G.s.csurf[o] != G.s.csurf[t] || a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.866f) continue;
+            }
+            G.cmark[q[n++] = o] = 1;
+        }
+    }
+    free(q);
+    G.nmark = n;
+}
+
+/* how many triangles a click would change */
+static int brush_changes(void)
+{
+    int i, n = 0;
+    for (i = 0; G.cmark && G.nmark && i < G.s.nct; i++) n += G.cmark[i] && G.s.csurf[i] != jst_surf[G.btype].flag;
+    return n;
+}
+
+static void brush_paint(void)
+{
+    const uint16_t to = jst_surf[G.btype].flag;
+    int i;
+    if (!brush_changes()) return;
+    ed_snap();
+    for (i = 0; i < G.s.nct; i++) if (G.cmark[i]) G.s.csurf[i] = to;
+    surf_count();
+    G.bat = -1;                                 /* looked up again: its surroundings' type is another */
+    G.dirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+static void brush_set(int on)
+{
+    if (on) {
+        if (G.draw) { draw_finish(); G.draw = 0; }
+        G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0;
+        if (!G.coll) { G.coll = 1; G.brush = 2; } else G.brush = 1;   /* 2: it turned the collision on, and off after */
+    } else {
+        if (G.brush == 2) G.coll = 0;
+        G.brush = 0;
+    }
+    brush_reset();
     G.need = 1;
 }
 
@@ -2067,19 +2226,37 @@ static int rail_touched(int r)
     return r >= G.srail0 || (G.s.rstate && G.s.rstate[r]) || (G.s.rpiece && G.s.rpiece[r] >= 0 && G.s.pieces[G.s.rpiece[r]].touched);
 }
 
+/* m38: collision model i's triangles of another surface than in the file as read */
+static int surf_edited(int i)
+{
+    const JSCModel *cm = &G.s.cmodels[i];
+    const int ri = root_cm(i);
+    const JBytes *src;
+    int j, n = 0;
+    if (!G.tset0 || !G.s.ctsi || ri < 0 || ri >= G.ncm0) return 0;
+    src = &G.ed.ts[G.tset0[ri]];
+    for (j = cm->t0; j < cm->t0 + cm->nt; j++) {
+        size_t e = (size_t)G.s.ctsi[j] * 8;
+        if (e + 8 <= src->n && (src->p[e + 4] | src->p[e + 5] << 8) != G.s.csurf[j]) n++;
+    }
+    return n;
+}
+
 /* the pieces' edits into the .dat files (vertex positions, normals, the
  * spheres the game culls by) and the collision moved with them into G.ed;
  * the .dat files written by the saver. 0 done */
 static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
 {
-    int m, any = 0, k;
+    int m, any = 0, k, surfs = 0;
     uint8_t *buf[64] = { 0 };
     size_t bn[64] = { 0 };
     int dirtyf[64] = { 0 };
     *files = 0; *pieces_n = 0;
     for (k = 0; k < G.s.npiece; k++) if (G.s.pieces[k].touched) { any = 1; (*pieces_n)++; }
     for (k = 0; k < G.s.nrail; k++) if (rail_drawn(k) || (G.s.rstate && G.s.rstate[k])) any = 1;   /* m29j: rails drawn; m34: or edited */
-    if (!any) return 0;
+    for (k = 0; k < G.s.ncmodel && !surfs; k++) surfs = surf_edited(k);   /* m38 */
+    if (!any && !surfs && !G.surfsaved) return 0;
+    surfs |= G.surfsaved;                       /* saved painted before: written again, painted or not */
     for (m = 0; m < G.s.nmodel; m++) {
         const JSModel *md = &G.s.models[m];
         uint8_t *b, *D, *base, *mh;
@@ -2176,7 +2353,7 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
     }
     /* the collision moved with them, made again from the models as read each time (m29g: copies
      * added to their source's area); a moved one's triangles get their corner notes again (m29d) */
-    if (*pieces_n && G.cm0 && G.vset0 && G.cafirst0 && G.tset0) {
+    if ((*pieces_n || surfs) && G.cm0 && G.vset0 && G.cafirst0 && G.tset0) {
         int empty = -1, i, a, nn = 0, cap = G.s.ncmodel + 16;
         float (*cur)[22] = (float (*)[22])malloc(sizeof(float) * 22 * (size_t)(G.s.ncmodel + 1));
         int *ctset = (int *)malloc(sizeof(int) * (size_t)(G.s.ncmodel + 1)), *keep = (int *)calloc((size_t)G.s.ncmodel + 1, sizeof(int));
@@ -2188,7 +2365,8 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
             const JSPiece *pc = pk >= 0 ? &G.s.pieces[pk] : NULL;
             int moved = i >= G.ncm0 || (pc && pc->touched && (pc->yaw != 0 || pc->t3[0] != 0 || pc->t3[1] != 0 || pc->t3[2] != 0));
             keep[i] = i < G.ncm0 || !(pc && pc->removed);
-            cur_head(i, cur[i]);
+            if (i < G.ncm0 && !moved && !G.s.cmodels[i].part) memcpy(cur[i], G.cm0[i], 88);   /* m38: exactly as read */
+            else cur_head(i, cur[i]);
             ctset[i] = G.tset0[ri];
             if (pc && pc->removed) {                    /* gone: no triangles left to stand on */
                 if (empty < 0) {
@@ -2196,7 +2374,7 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
                     if (nt) { G.ed.ts = nt; nt[G.ed.nts].p = (uint8_t *)malloc(1); nt[G.ed.nts].n = 0; empty = G.ed.nts++; }
                 }
                 if (empty >= 0) ctset[i] = empty;
-            } else if ((moved || G.s.cmodels[i].part) && G.tset_own && G.s.ctsi) {
+            } else if ((moved || G.s.cmodels[i].part || surf_edited(i)) && G.tset_own && G.s.ctsi) {
                 /* m29d: each triangle notes which corner is lowest and highest on each axis, from its
                  * world place (bits 16..27 of its second word: min x, max x, min y, max y, min z,
                  * max z, two bits each, the first corner on a tie). The game builds the triangle's box
@@ -2230,11 +2408,12 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
                         size_t e = (size_t)G.s.ctsi[cmi->t0 + j3] * 8;
                         if (e + 8 > src->n) continue;
                         memcpy(tb->p + tn, src->p + e, 8);
+                        tb->p[tn + 4] = (uint8_t)G.s.csurf[cmi->t0 + j3]; tb->p[tn + 5] = (uint8_t)(G.s.csurf[cmi->t0 + j3] >> 8);   /* m38 */
                         tn += 8;
                     }
                     tb->n = tn;
                     ctset[i] = own;
-                    for (t = 0; t + 8 <= tb->n; t += 8) {
+                    for (t = 0; moved && t + 8 <= tb->n; t += 8) {
                         uint32_t w0 = tb->p[t] | tb->p[t + 1] << 8 | tb->p[t + 2] << 16 | (uint32_t)tb->p[t + 3] << 24;
                         uint32_t w1 = tb->p[t + 4] | tb->p[t + 5] << 8 | tb->p[t + 6] << 16 | (uint32_t)tb->p[t + 7] << 24;
                         float wv[3][3];
@@ -2601,6 +2780,7 @@ rails:
             (*files)++;
         }
     for (k = 0; k < G.s.npiece; k++) G.pyaw_saved[k] = G.s.pieces[k].yaw;
+    if (surfs) G.surfsaved = 1;
     for (k = 0; k < 64; k++) free(buf[k]);
     return 0;
 fail:
@@ -2691,6 +2871,10 @@ static int ed_save(char *msg, size_t msgn)
             else if (st) edited++;
         }
         if (made + edited + gone && l < msgn) snprintf(msg + l, msgn - l, " Rails: %d drawn, %d edited, %d deleted.", made, edited, gone);
+        l = strlen(msg);
+        made = 0;                               /* m38: and the surfaces */
+        for (k = 0; k < G.s.ncmodel; k++) made += surf_edited(k);
+        if (made && l < msgn) snprintf(msg + l, msgn - l, " Surfaces: %d triangles painted.", made);
     }
     G.dirty = 0;
     return 0;
@@ -2795,6 +2979,9 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             while (G.dn < 512 && sscanf(q3, "%f %f %f%n", &pp[0], &pp[1], &pp[2], &nch) == 3) { memcpy(G.dpts[G.dn++], pp, 12); q3 += nch; }
             draw_finish();
             printf("rails: %d\n", G.s.nrail);
+        }
+        else if (sscanf(tok, "brush %d %d %d", &k, &j, &G.bhow) == 3) {   /* (tests) m38: triangle k painted type j (its flag) */
+            brush_set(1); G.btype = jst_surf_index((uint16_t)j); brush_mark(k); printf("brush: %d triangles\n", G.nmark); brush_paint(); brush_mark(k);
         }
         /* (tests) m34: pick a rail (and point), edit it */
         else if (sscanf(tok, "rpick %d %d", &k, &j) == 2) { rail_pick(k); if (G.rsel >= 0 && j < G.s.rn[k]) G.rpt = j; printf("picked rail %d point %d\n", G.rsel, G.rpt); }
@@ -2942,8 +3129,15 @@ static void hover_text(char *out, size_t n)
         char rt[96];
         snprintf(out, n, "Grind rail: %s (%d points long)", rail_text(rail_flags(G.hrail), rt, sizeof rt), G.s.rn[G.hrail]);
     } else if (l == ID_COLL && (int)i < G.s.nct) {
-        int s = jst_surf_index(G.s.csurf[i]);
+        int s = jst_surf_index(G.s.csurf[i]), cm = G.ctm ? G.ctm[i] : -1, ri = cm >= 0 && G.tset0 ? root_cm(cm) : -1, kind = -1;
+        if (ri >= 0 && ri < G.ncm0 && G.s.ctsi) {   /* m38: its second word's top bits: the ground's kind (sound, dust) */
+            const JBytes *ts = &G.ed.ts[G.tset0[ri]];
+            size_t e = (size_t)G.s.ctsi[i] * 8;
+            if (e + 8 <= ts->n) kind = ts->p[e + 7] >> 4;
+        }
         snprintf(out, n, "Collision: %s (flags %u)", jst_surf[s].name, G.s.csurf[i]);
+        if (kind >= 0) snprintf(out + strlen(out), n - strlen(out), ", ground kind %d", kind);
+        if (G.brush && (kind = brush_changes()) > 0) snprintf(out + strlen(out), n - strlen(out), ".   A click makes %d triangle%s %s", kind, kind == 1 ? "" : "s", jst_surf[G.btype].name);
     } else if ((l == ID_STAGE || l == ID_SEE || l == ID_PROP) && (int)i < G.s.nt) {
         int t = G.s.ttex[i];
         const char *what = l == ID_STAGE ? "Stage model" : l == ID_SEE ? "Stage model (see-through)" : "Prop";
@@ -2994,6 +3188,28 @@ static uint32_t rail_options(struct nk_context *ctx, float row, uint32_t v)
     if (check(ctx, "Half-pipe edge", &pipe)) v = pipe ? v | RAIL_PIPE : v & ~(RAIL_PIPE | RAIL_SIDE);
     if (pipe && check(ctx, "    Pipe on the other side", &side)) v ^= RAIL_SIDE;
     return v;
+}
+
+/* m38: the surface tool: the type to paint, and what a click takes */
+static void brush_panel(struct nk_context *ctx, float row)
+{
+    static const char *hows[3] = { "One triangle", "The surface", "All joined to it" };
+    int k, how;
+    nk_layout_row_dynamic(ctx, row - 8, 1);
+    nk_label_colored(ctx, "Paint it as:", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
+    nk_layout_row_dynamic(ctx, row - 6, 2);
+    for (k = 0; k < JST_NSURF - 1; k++) {       /* every type but "Other", in its colour */
+        struct nk_rect b;
+        if (jst_surf[k].flag == 8) continue;    /* what it does isn't known */
+        b = nk_widget_bounds(ctx);
+        if (btn_on(ctx, jst_surf[k].name, G.btype == k)) { G.btype = k; G.need = 1; }
+        nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(b.x + 5, b.y + 6, 7, b.h - 12), 2, nk_rgb(jst_surf[k].r, jst_surf[k].g, jst_surf[k].b));
+    }
+    nk_layout_row_dynamic(ctx, row - 8, 1);
+    nk_label_colored(ctx, "A click takes:", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    how = nk_combo(ctx, hows, 3, G.bhow, (int)row - 6, nk_vec2(260, 140));
+    if (how != G.bhow) { G.bhow = how; G.bat = -1; G.need = 1; }
 }
 
 /* m34: the picked rail: what it is, its point, deleting */
@@ -3066,6 +3282,11 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "Backspace", "Take back a point" },
         { "Enter", "Finish this rail, start another" },
         { "Esc", "Finish and stop drawing" },
+        { "#Surfaces", "" },
+        { "F", "Start or stop painting surface types" },
+        { "Click", "Paint what is white" },
+        { "Alt+click", "Take the type under the mouse" },
+        { "Esc", "Stop painting" },
         { "#A picked rail", "" },
         { "Click", "Pick a rail, or one of its points" },
         { "Drag a point", "Move it over surfaces (snaps as drawing does)" },
@@ -3148,9 +3369,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
 
         /* the tools */
         if (G.s.has_bin && G.ed_ok) {
-            nk_layout_row_dynamic(ctx, row, 2);
-            if (btn_on(ctx, "Select", !G.draw) && G.draw) { draw_finish(); G.draw = 0; G.need = 1; }
-            if (btn_on(ctx, "Draw rail (R)", G.draw) && !G.draw) { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; G.need = 1; }
+            nk_layout_row_dynamic(ctx, row, 3);
+            if (btn_on(ctx, "Select", !G.draw && !G.brush)) { if (G.draw) { draw_finish(); G.draw = 0; G.need = 1; } if (G.brush) brush_set(0); }
+            if (btn_on(ctx, "Paint (F)", G.brush) && !G.brush) brush_set(1);
+            if (btn_on(ctx, "Rail (R)", G.draw) && !G.draw) { if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; G.need = 1; }
         } else {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, G.s.has_bin ? "Viewing only: this stage can't be edited" : "Viewing only", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
@@ -3164,6 +3386,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             if (nk_button_label(ctx, "Finish rail")) draw_finish();
         }
         if (rail_editable(G.rsel) && !G.draw) rail_panel(ctx, row);   /* m34 */
+        if (G.brush) brush_panel(ctx, row);             /* m38 */
 
         /* what's picked */
         if (obj_ok() && !G.draw) {
@@ -3204,7 +3427,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
             if (nk_button_label(ctx, "Delete (Del)")) obj_delete();
             if (nk_button_label(ctx, "Deselect (Esc)")) obj_unpick();
-        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0) {
+        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush) {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
         }
@@ -3466,9 +3689,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
 #define KEYHIT(sc) (ks[sc] && !G.kprev[sc])
                 if (KEYHIT(SDL_SCANCODE_F1)) G.help = !G.help;   /* m29t */
                 if (ctrl && KEYHIT(SDL_SCANCODE_S) && G.dirty && G.ed_ok) ed_save(msg, msgn);
+                if (!ctrl && KEYHIT(SDL_SCANCODE_F) && G.ed_ok && G.s.has_bin) brush_set(!G.brush);   /* m38 */
                 if (!ctrl && KEYHIT(SDL_SCANCODE_R) && G.ed_ok && G.s.has_bin) {   /* m29j: the grind tool on, or off (the rail so far kept) */
                     if (G.draw) { draw_finish(); G.draw = 0; }
-                    else { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; }
+                    else { if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; }
                     G.need = 1;
                 }
                 if (G.draw) {
@@ -3508,6 +3732,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 }
                 if (KEYHIT(SDL_SCANCODE_ESCAPE)) {
                     if (G.grab) obj_ungrab();
+                    else if (G.brush) brush_set(0);
                     else if (G.rpt >= 0) G.rpt = -1;
                     else if (G.rsel >= 0) rail_pick(-1);
                     else obj_unpick();
@@ -3537,6 +3762,13 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                                          + fabsf(G.dhit[2] - G.dpts[G.dn - 1][2]) > 0.01f)
                                 memcpy(G.dpts[G.dn++], G.dhit, 12);
                             else draw_finish();       /* the same point twice: done, as SketchUp's double click */
+                        }
+                    }
+                    else if (G.brush) {               /* m38 */
+                        if (!G.pmoved && (G.hover >> 28) == ID_COLL) {
+                            int t = (int)(G.hover & 0x0FFFFFFFu), s = jst_surf_index(G.s.csurf[t]);
+                            if (ks[SDL_SCANCODE_LALT] || ks[SDL_SCANCODE_RALT]) { if (s < JST_NSURF - 1) G.btype = s; }
+                            else { brush_mark(t); brush_paint(); }
                         }
                     }
                     else if (!G.pmoved) {             /* a click: the prop or piece under it, or none */
@@ -3583,7 +3815,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
             }
-            G.hrail = hover && !G.draw && !G.grab && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            if (G.brush && !G.press) brush_mark((G.hover >> 28) == ID_COLL ? (int)(G.hover & 0x0FFFFFFFu) : -1);   /* m38 */
             if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
                 int j, over = hover && !G.rdrag ? rail_point_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
