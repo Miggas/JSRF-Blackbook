@@ -1,4 +1,4 @@
-/* JSRF Mod Tool: the textures in Jet Set Radio Future's game files, shown,
+/* JSRF Blackbook: the textures in Jet Set Radio Future's game files, shown,
  * exported to PNG and replaced from PNG, on Windows and Linux.
  *
  * An edited file is changed in place, in the game folder, after its
@@ -59,7 +59,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define MODTOOL_VERSION "m30"
+#define TOOL_VERSION "m31"
 
 /* ---- the files ---- */
 
@@ -249,10 +249,36 @@ static int want_ext(const char *n)
 
 
 /* m29v: everything the tool makes goes into one folder in the game folder,
- * "modTool files" (backups, edits and exports were each a
+ * "Blackbook files" (backups, edits and exports were each a
  * folder of their own beside Media). The first time, the old folders are
- * moved into it. */
-#define TOOL_DIR "modTool files"
+ * moved into it.
+ * m31: up to m30 it was "modTool files", taken over under the new name. It has the
+ * originals of the modded files: where it can't be renamed it is used as it is, and
+ * where both are there (an older version run since) what only the old one has is
+ * moved over; a file in both stays where it is, the new one's counts. */
+#define TOOL_DIR "Blackbook files"
+#define TOOL_DIR_OLD "modTool files"
+typedef struct { const char *from, *to; } Merge;
+static void merge_entry(const char *name, bool isdir, void *u);
+static void merge_dir(const char *from, const char *to)
+{
+    Merge m;
+    m.from = from; m.to = to;
+    list_dir(from, merge_entry, &m);
+}
+static void merge_entry(const char *name, bool isdir, void *u)
+{
+    const Merge *m = (const Merge *)u;
+    char *a = (char *)malloc(LPATH), *b = (char *)malloc(LPATH);
+    if (a && b) {
+        pjoin(a, m->from, name);
+        pjoin(b, m->to, name);
+        if (!is_file(b) && !is_dir(b)) {
+            if (!move_path(a, b)) SDL_Log("could not move %s", a);
+        } else if (isdir && is_dir(b)) merge_dir(a, b);
+    }
+    free(a); free(b);
+}
 static const char *tdir(void)
 {
     static char t[LPATH], for_game[LPATH];
@@ -263,6 +289,12 @@ static const char *tdir(void)
         int i;
         snprintf(for_game, sizeof for_game, "%s", s_game);
         pjoin(t, s_game, TOOL_DIR);
+        pjoin(from, s_game, TOOL_DIR_OLD);
+        if (is_dir(from)) {
+            if (is_dir(t)) merge_dir(from, t);
+            else if (move_path(from, t)) SDL_Log("%s is now %s", from, t);
+            else { snprintf(t, sizeof t, "%s", from); SDL_Log("%s could not be renamed: used as it is", from); }
+        }
         make_dirs(t);
         for (i = 0; i < (int)(sizeof old / sizeof old[0]); i++) {
             pjoin(from, s_game, old[i]);
@@ -477,7 +509,12 @@ static void settings_path(char *out)
 {
     char d[LPATH];
     exe_dir(d);
-    pjoin(out, d, "jsrf_modtool.ini");
+    pjoin(out, d, "jsrf_blackbook.ini");
+    if (!is_file(out)) {                         /* m31: its name up to m30 */
+        char old[LPATH];
+        pjoin(old, d, "jsrf_modtool.ini");
+        if (is_file(old)) move_path(old, out);
+    }
 }
 
 static char s_ini_game[LPATH];   /* m29z: the game= in the ini, kept when only the volume is saved */
@@ -2573,7 +2610,7 @@ int main(int argc, char **argv)
         if (launcher_game(g)) { snprintf(s_game, sizeof s_game, "%s", g); s_from_launcher = 1; }
     }
     load_settings();                            /* m29z: the volume too; the game folder when none yet */
-    win = SDL_CreateWindow("JSRF Mod Tool " MODTOOL_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    win = SDL_CreateWindow("JSRF Blackbook " TOOL_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                            1280, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (shot ? 0 : SDL_WINDOW_MAXIMIZED));   /* m29u: maximized */
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);

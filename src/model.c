@@ -377,7 +377,7 @@ int jm_write_obj(const JMesh *m, const char *obj_path, const char *mtl_path, con
     /* m9: one material a game material (mat<N>), all wearing the texture:
      * the names bring each part back to its material on import */
     if ((f = ufopen(mtl_path, "w"))) {
-        fprintf(f, "# JSRF Mod Tool: mat<N> is the model's material N; keep the names to keep them on import\n");
+        fprintf(f, "# JSRF Blackbook: mat<N> is the model's material N; keep the names to keep them on import\n");
         for (k = 0; k < nm; k++) {
             fprintf(f, "newmtl mat%d\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nd 1\nillum 1\n", mats[k]);
             if (tex_png) fprintf(f, "map_Kd %s\nmap_d %s\n", tex_png, tex_png);
@@ -386,7 +386,7 @@ int jm_write_obj(const JMesh *m, const char *obj_path, const char *mtl_path, con
     } else return -1;
     f = ufopen(obj_path, "w");
     if (!f) return -1;
-    fprintf(f, "# JSRF Mod Tool: %d vertices, %d triangles\nmtllib %s\no %s\n", m->nv, m->nt, mtl_file, name);
+    fprintf(f, "# JSRF Blackbook: %d vertices, %d triangles\nmtllib %s\no %s\n", m->nv, m->nt, mtl_file, name);
     for (i = 0; i < m->nv; i++) fprintf(f, "v %.6f %.6f %.6f\n", m->p[i * 3], m->p[i * 3 + 1], m->p[i * 3 + 2]);
     for (i = 0; i < m->nv; i++) fprintf(f, "vt %.6f %.6f\n", m->t[i * 2], 1.0f - m->t[i * 2 + 1]);
     if (m->has_n)

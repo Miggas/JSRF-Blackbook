@@ -2,7 +2,7 @@ MIT License
 
 Copyright (c) 2026 Miggas
 
-This licence covers the mod tool's own files. third_party/nuklear is
+This licence covers JSRF Blackbook's own files. third_party/nuklear is
 Nuklear (public domain / MIT) and third_party/sdl2_linux is a header from
 SDL2 (zlib licence) and third_party/stb is stb (public domain / MIT), each
 under its own terms. Jet Set Radio Future is not

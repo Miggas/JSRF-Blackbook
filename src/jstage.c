@@ -1019,7 +1019,7 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_visual.mtl", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { free(used); snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Mod Tool: %s's textures\nnewmtl none\nKd 0.7 0.7 0.7\n", s->name);
+    fprintf(f, "# JSRF Blackbook: %s's textures\nnewmtl none\nKd 0.7 0.7 0.7\n", s->name);
     for (k = 0; k < s->ntex; k++)
         if (used[k]) fprintf(f, "newmtl t%08X\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd %s_tex/%08X.png\nmap_d %s_tex/%08X.png\n",
                              s->tex[k].id, s->name, s->tex[k].id, s->name, s->tex[k].id);
@@ -1027,7 +1027,7 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_visual.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { free(used); snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Mod Tool: %s, the stage models and props as the game places them (%d vertices, %d triangles)\nmtllib %s_visual.mtl\n",
+    fprintf(f, "# JSRF Blackbook: %s, the stage models and props as the game places them (%d vertices, %d triangles)\nmtllib %s_visual.mtl\n",
             s->name, s->nv, s->nt, s->name);
     for (i = 0; i < s->nv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->p[i * 3], s->p[i * 3 + 1], s->p[i * 3 + 2]);
     for (i = 0; i < s->nv; i++) fprintf(f, "vt %.6f %.6f\n", s->uv[i * 2], 1.0f - s->uv[i * 2 + 1]);
@@ -1064,7 +1064,7 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_collision.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Mod Tool: %s's collision (%d triangles); materials surf_<flags>: "
+    fprintf(f, "# JSRF Blackbook: %s's collision (%d triangles); materials surf_<flags>: "
             "1 floor, 4 wall, 16 stairs, 32 billboard, 128 half-pipe, 256 ceiling, 512 untouchable, 8192 ramp\nmtllib %s_collision.mtl\n",
             s->name, s->nct, s->name);
     for (i = 0; i < s->ncv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->cp[i * 3], s->cp[i * 3 + 1], s->cp[i * 3 + 2]);
@@ -1087,7 +1087,7 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_rails.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Mod Tool: %s's grind rails (%d), a line each\n", s->name, s->nrail);
+    fprintf(f, "# JSRF Blackbook: %s's grind rails (%d), a line each\n", s->name, s->nrail);
     for (i = 0; i < s->nrp; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->rp[i * 3], s->rp[i * 3 + 1], s->rp[i * 3 + 2]);
     for (k = 0; k < s->nrail; k++) {
         fprintf(f, "o rail_%d\nl", k);

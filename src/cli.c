@@ -1,4 +1,4 @@
-/* jsrf_modtool_cli: the texture work without the window (tests, scripts).
+/* jsrf_blackbook_cli: the texture work without the window (tests, scripts).
  *   list FILE...            the textures in each file
  *   export FILE DIR         every texture to DIR/<file>_<n>.png
  *   import FILE N PNG OUT   texture N replaced by PNG (the same size), saved as OUT

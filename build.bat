@@ -1,5 +1,5 @@
 @echo off
-rem Builds jsrf_modtool.exe.
+rem Builds jsrf_blackbook.exe.
 rem Needs only Windows 10 or 11 (curl and tar come with it): Zig (the
 rem compiler) and SDL2 are downloaded into deps\ the first time.
 setlocal
@@ -33,9 +33,9 @@ set "ZIG_GLOBAL_CACHE_DIR=%~dp0deps\zig-cache"
   -Ithird_party\nuklear -Ithird_party\stb -I"%SDL%\include\SDL2" ^
   src\main.c src\jtex.c src\paint.c src\model.c src\view3d.c src\stage3d.c src\jstage.c src\jsbuild.c src\jpaths.c src\jsnd.c src\jadx.c src\jcont.c src\util.c "%SDL%\lib\libSDL2.a" ^
   -lsetupapi -lwinmm -limm32 -lversion -lole32 -luuid -loleaut32 -lgdi32 -luser32 -lshell32 -ladvapi32 ^
-  -Wl,--subsystem,windows -o jsrf_modtool.exe
+  -Wl,--subsystem,windows -o jsrf_blackbook.exe
 if errorlevel 1 goto fail
-echo Built: jsrf_modtool.exe
+echo Built: jsrf_blackbook.exe
 if "%CI%"=="" pause
 exit /b 0
 
