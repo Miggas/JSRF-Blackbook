@@ -92,7 +92,7 @@ static struct {
     int *fgcell, *fgtri, fgw, fgh;         /* the floor's triangles by 64-unit squares, for the test */
     float fgx0, fgz0;
     uint32_t *dflag, drawflag;             /* m29k: a drawn rail's flags (by rail); those for the next one */
-    uint32_t tval[12]; int ntval, tcount[12], rbytype;   /* m29k: the rail types in the stage, shown by colour */
+    int rbytype;                          /* m32: rails drawn by what they are */
     int draw, dn, dok, dsnap, ndrawn;      /* m29j: the grind tool: on, its points, a point under the mouse, snapped (1 corner, 2 edge) */
     float dpts[512][3], dhit[3];
     int *rfile;                            /* m29g: a copied rail's number in G.ed (-1) */
@@ -208,7 +208,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.pyaw_saved = (float *)calloc((size_t)G.s.npiece + 1, sizeof(float));
     G.nnew = 0; G.lastdat = -1;                 /* m29g */
     G.draw = G.dn = G.dok = G.ndrawn = 0;       /* m29j */
-    free(G.dflag); G.dflag = NULL; G.drawflag = 0; G.ntval = 0;   /* m29k */
+    free(G.dflag); G.dflag = NULL; G.drawflag = 0;   /* m29k */
     {                                           /* m29o */
         int k9;
         jp_free(&G.cars);
@@ -275,6 +275,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.shadows = 1;                              /* m26e: cast on the surfaces, as in the game */
     G.coll = 0;
     G.rail = 1;
+    G.rbytype = 1;                              /* m32 */
     memset(G.scount, 0, sizeof G.scount);
     for (k = 0; k < G.s.nct; k++) G.scount[jst_surf_index(G.s.csurf[k])]++;
     for (k = 0; k < JST_NSURF; k++) G.surf[k] = 1;
@@ -737,26 +738,30 @@ static void mis_load(void)
 
 static int rail_drawn(int r) { return G.ed_ok && r >= G.nrail0 && G.s.rsrc && G.s.rsrc[r] < 0; }   /* m29j; m29n: only where the editor is (else nrail0 is 0: every rail looked drawn, type 0) */
 static uint32_t rail_flags(int r);
-/* m29k: a rail type's colour: as the list in the panel has them */
-static const uint8_t s_tcol[12][3] = { {255,196,30}, {255,90,90}, {80,170,255}, {200,110,255}, {255,140,200}, {120,255,240},
-                                       {255,255,140}, {170,120,60}, {255,150,60}, {150,150,255}, {200,200,200}, {120,200,90} };
-/* m29k: what a type is known to be (in the game: type 0 grinds give 10 points, type 1 500) */
-static const char *type_note(uint32_t v)
+/* m32: a rail's flags, as the game's code reads them (Jet2's decompilation; heard and seen in the game):
+ * not a list of types but parts that combine. The top 16 bits are its material, which only chooses
+ * the grinding sound */
+#define RAIL_500   1u                    /* a grind gives 500 points, not 10 */
+#define RAIL_PIPE  2u                    /* a half-pipe's edge */
+#define RAIL_SIDE  4u                    /* ...with the pipe on its other side */
+static const struct { const char *name; uint8_t c[3]; } s_mat[3] = {     /* the colours JSRF Rewired's view has */
+    { "Metal", { 255, 196, 30 } }, { "Concrete", { 80, 170, 255 } }, { "Cable", { 255, 140, 200 } }
+};
+static const uint8_t *rail_colour(uint32_t v)
 {
-    /* m29u: bit 0 checked in game; the others guessed from the rails' shapes (Stg00, 10, 11, 30): 0x10000 mostly
-     * short and steep, upright ones among them (poles); 0x20000 long and winding (curves, pipes, cables?) */
-    switch (v) {
-    case 0: return ": 10 points";
-    case 1: return ": 500 points";
-    case 0x10000: return ": poles, steep?";
-    case 0x10001: return ": steep, 500 points?";
-    case 0x20000: return ": long, curving?";
-    case 0x20001: return ": curving, 500 points?";
-    }
-    if (v & 1) return ": 500 points?";
-    return "";
+    static const uint8_t other[3] = { 190, 190, 190 };
+    return v >> 16 < 3 ? s_mat[v >> 16].c : other;
 }
-static int type_index(uint32_t v) { int i; for (i = 0; i < G.ntval; i++) if (G.tval[i] == v) return i; return -1; }
+static const char *rail_text(uint32_t v, char *out, size_t n)
+{
+    char m[24];
+    if (v >> 16 < 3) snprintf(m, sizeof m, "%s", s_mat[v >> 16].name);
+    else snprintf(m, sizeof m, "Material %u", v >> 16);
+    snprintf(out, n, "%s, %s points%s%s", m, v & RAIL_500 ? "500" : "10", v & RAIL_PIPE ? ", half-pipe edge" : "",
+             v & RAIL_PIPE && v & RAIL_SIDE ? " (other side)" : "");
+    if (v & 0xFFF8u) snprintf(out + strlen(out), n - strlen(out), " +%X", v & 0xFFF8u);
+    return out;
+}
 
 static void basis(float f[3], float r[3], float u[3])
 {
@@ -809,6 +814,42 @@ static void line3(const float *a, const float *b, const float f[3], const float 
                 o = G.fb + i * 4;
                 o[0] = cr; o[1] = cg; o[2] = cb;
             }
+    }
+}
+
+/* m32: a rail by what it is: its material's colour, wide with a white middle for 500 points, dashed for
+ * a half-pipe's edge (as in JSRF Rewired's rails view) */
+static void rail_lines(int k, const float f[3], const float r[3], const float u[3], int thick)
+{
+    const float dash = 6, gap = 4;
+    const uint32_t v = rail_flags(k);
+    const uint8_t *c = rail_colour(v);
+    float at = 0;                               /* how far along the dash or gap */
+    int q, wide = v & RAIL_500 ? thick * 2 : rail_drawn(k) ? thick + 1 : thick;
+    for (q = 0; q + 1 < G.s.rn[k]; q++) {
+        const float *a = G.s.rp + (G.s.rs[k] + q) * 3, *b = a + 3;
+        float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, L = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), s = 0;
+        if (!(v & RAIL_PIPE) || L > 20000) {
+            line3(a, b, f, r, u, c[0], c[1], c[2], wide);
+            if (v & RAIL_500) line3(a, b, f, r, u, 255, 255, 255, thick > 2 ? 2 : 1);
+            continue;
+        }
+        while (s < L) {
+            int on = at < dash;
+            float e = s + (on ? dash - at : dash + gap - at), p0[3], p1[3];
+            int i;
+            if (e > L) e = L;
+            if (on) {
+                for (i = 0; i < 3; i++) { p0[i] = a[i] + d[i] * s / L; p1[i] = a[i] + d[i] * e / L; }
+                line3(p0, p1, f, r, u, c[0], c[1], c[2], wide);
+                if (v & RAIL_500) line3(p0, p1, f, r, u, 255, 255, 255, thick > 2 ? 2 : 1);
+            }
+            at += e - s;
+            if (at >= dash + gap - 1e-3f) at = 0;
+            else if (on && at >= dash - 1e-3f) at = dash;
+            if (e <= s) break;
+            s = e;
+        }
     }
 }
 
@@ -927,17 +968,17 @@ static void render(void)
     /* the rails, over it all where they're seen */
     if (G.rail) {
         int k, q, thick = G.rw >= 900 ? 3 : 2;
-        for (k = 0; k < G.s.nrail; k++)
+        for (k = 0; k < G.s.nrail; k++) {
+            int with_picked = G.inset && G.s.rpiece && G.s.rpiece[k] >= 0 && G.inset[G.s.rpiece[k]];   /* m29e */
+            if (G.s.rpiece && G.s.rpiece[k] >= 0 && G.s.pieces[G.s.rpiece[k]].removed) continue;   /* m29 */
+            if (G.rbytype && !with_picked) { rail_lines(k, f, r, u, thick); continue; }   /* m32 */
             for (q = 0; q + 1 < G.s.rn[k]; q++) {
-                if (G.s.rpiece && G.s.rpiece[k] >= 0 && G.s.pieces[G.s.rpiece[k]].removed) break;   /* m29 */
                 const float *a = G.s.rp + (G.s.rs[k] + q) * 3;
-                int ti2 = G.rbytype ? type_index(rail_flags(k)) : -1;
-                if (ti2 >= 0) line3(a, a + 3, f, r, u, s_tcol[ti2][0], s_tcol[ti2][1], s_tcol[ti2][2], rail_drawn(k) ? thick + 1 : thick);   /* m29k: by type */
+                if (with_picked) line3(a, a + 3, f, r, u, 255, 110, 20, thick + 1);
                 else if (rail_drawn(k)) line3(a, a + 3, f, r, u, 90, 255, 120, thick);   /* m29j: drawn here */
-                else if (G.inset && G.s.rpiece && G.s.rpiece[k] >= 0 && G.inset[G.s.rpiece[k]])
-                    line3(a, a + 3, f, r, u, 255, 110, 20, thick + 1);   /* m29e: going with what's picked */
                 else line3(a, a + 3, f, r, u, 255, 196, 30, thick);
             }
+        }
     }
     {                                               /* m29o: car routes (blue) and mission chains (pink) */
         int k, q, thick = G.rw >= 900 ? 3 : 2;
@@ -1766,25 +1807,18 @@ static uint32_t rail_flags(int r)
     if (rail_drawn(r)) return G.dflag ? G.dflag[r] : 0;
     return G.s.rflag ? G.s.rflag[r] : 0;  /* m29m: as read, so every stage has them (not only the editable ones) */
 }
-/* the types in the stage, counted (and the one drawn rails get, listed too) */
-static void types_count(void)
+/* m32: how many rails have each part: the materials (other: any after the three), 500 points, half-pipe edge */
+enum { RC_OTHER = 3, RC_500, RC_PIPE, RC_N };
+static void rails_count(int n[RC_N])
 {
-    int r, i;
-    G.ntval = 0;
-    for (r = 0; r <= G.s.nrail; r++) {
-        uint32_t v;
-        if (r == G.s.nrail) v = G.drawflag;
-        else { if (G.s.rn[r] < 2) continue; v = rail_flags(r); }
-        i = type_index(v);
-        if (i < 0 && G.ntval < 12) { i = G.ntval++; G.tval[i] = v; G.tcount[i] = 0; }
-        if (i >= 0 && r < G.s.nrail) G.tcount[i]++;
-    }
-    for (i = 1; i < G.ntval; i++) {             /* by value */
-        int j;
-        for (j = i; j > 0 && G.tval[j - 1] > G.tval[j]; j--) {
-            uint32_t t = G.tval[j]; int c = G.tcount[j];
-            G.tval[j] = G.tval[j - 1]; G.tcount[j] = G.tcount[j - 1]; G.tval[j - 1] = t; G.tcount[j - 1] = c;
-        }
+    int r;
+    memset(n, 0, sizeof(int) * RC_N);
+    for (r = 0; r < G.s.nrail; r++) {
+        uint32_t v = rail_flags(r);
+        if (G.s.rn[r] < 2) continue;
+        n[v >> 16 < 3 ? v >> 16 : RC_OTHER]++;
+        if (v & RAIL_500) n[RC_500]++;
+        if (v & RAIL_PIPE) n[RC_PIPE]++;
     }
 }
 /* a copy's vertex: the vertex as read it comes from */
@@ -2574,7 +2608,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             G.showcars = G.showmis = G.showmarks = G.showped = G.showwarp = G.showexit = G.showpick = G.showsoul = G.showparked = 1;
         }
         else if (!strncmp(tok, "rtype ", 6)) { G.drawflag = (uint32_t)strtoul(tok + 6, NULL, 16); }
-        else if (!strncmp(tok, "types", 5)) { int k3; types_count(); for (k3 = 0; k3 < G.ntval; k3++) printf("type %X: %d\n", G.tval[k3], G.tcount[k3]); }
+        else if (!strncmp(tok, "types", 5)) { int n[RC_N], k3; rails_count(n); for (k3 = 0; k3 < RC_N; k3++) printf("rails part %d: %d\n", k3, n[k3]); }
         else if (!strncmp(tok, "hit", 3)) {       /* (tests) the surface point at the view's middle (or dx dy from it) */
             float hp[3], pr[3] = { 0, 0, 0 }, ox = 0, oy = 0; int sn = 0, ok;
             sscanf(tok + 3, "%f %f", &ox, &oy);
@@ -2590,9 +2624,9 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             printf("hit %d: id %08X at %.2f %.2f %.2f snap %d; cam %.1f %.1f %.1f\n", ok, G.hover, hp[0], hp[1], hp[2], sn, G.pos[0], G.pos[1], G.pos[2]);
         }
         else if (!strncmp(tok, "rails", 5)) {
-            int r3;
+            int r3; char rt[96];
             for (r3 = 0; r3 < G.s.nrail; r3++)
-                if (r3 >= G.s.nrail - 3) printf("rail %d: %d points, first %.1f %.1f %.1f nrm %.2f %.2f %.2f\n", r3, G.s.rn[r3],
+                if (r3 >= G.s.nrail - 3 || rail_flags(r3) & RAIL_PIPE) printf("rail %d (%s): %d points, first %.1f %.1f %.1f nrm %.2f %.2f %.2f\n", r3, rail_text(rail_flags(r3), rt, sizeof rt), G.s.rn[r3],
                        G.s.rp[(size_t)G.s.rs[r3] * 3], G.s.rp[(size_t)G.s.rs[r3] * 3 + 1], G.s.rp[(size_t)G.s.rs[r3] * 3 + 2],
                        G.s.rnrm[(size_t)G.s.rs[r3] * 3], G.s.rnrm[(size_t)G.s.rs[r3] * 3 + 1], G.s.rnrm[(size_t)G.s.rs[r3] * 3 + 2]);
             printf("rails: %d\n", G.s.nrail);
@@ -2834,27 +2868,20 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_label_colored(ctx, G.s.has_bin ? "Viewing only: this stage can't be edited" : "Viewing only", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
         }
         if (G.draw) {                                   /* m29j: the rail tool's options */
-            const char *items[13];
-            char lab[13][40];
-            int cur = 0, n2, k3;
+            static const char *const mats[3] = { "Metal", "Concrete", "Cable" }, *const pts[2] = { "10 points", "500 points" };
+            const uint32_t was = G.drawflag;
+            int mat = G.drawflag >> 16 < 3 ? (int)(G.drawflag >> 16) : 0, p500 = !!(G.drawflag & RAIL_500), pipe = !!(G.drawflag & RAIL_PIPE), side = !!(G.drawflag & RAIL_SIDE);
             nk_layout_row_dynamic(ctx, row - 8, 1);
             nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(90, 255, 120), "This rail: %d point%s (click surfaces)", G.dn, G.dn == 1 ? "" : "s");
-            types_count();
-            n2 = G.ntval;
-            for (k3 = 0; k3 < n2; k3++) {
-                snprintf(lab[k3], sizeof lab[k3], "Type %X%s", G.tval[k3], type_note(G.tval[k3]));
-                items[k3] = lab[k3];
-                if (G.tval[k3] == G.drawflag) cur = k3;
-            }
-            nk_layout_row_template_begin(ctx, row - 4);
-            nk_layout_row_template_push_static(ctx, 70);
-            nk_layout_row_template_push_dynamic(ctx);
-            nk_layout_row_template_end(ctx);
-            nk_label(ctx, "Type:", NK_TEXT_LEFT);
-            if (n2 > 0) {
-                int sel2 = nk_combo(ctx, items, n2, cur, (int)row - 6, nk_vec2(240, 260));
-                if (sel2 != cur) G.drawflag = G.tval[sel2];
-            } else nk_label(ctx, "", NK_TEXT_LEFT);
+            /* m32: what it is, a part at a time */
+            nk_layout_row_dynamic(ctx, row - 4, 2);
+            mat = nk_combo(ctx, (const char **)mats, 3, mat, (int)row - 6, nk_vec2(150, 160));
+            p500 = nk_combo(ctx, (const char **)pts, 2, p500, (int)row - 6, nk_vec2(150, 120));
+            nk_layout_row_dynamic(ctx, row - 6, 1);
+            check(ctx, "Half-pipe edge", &pipe);
+            if (pipe) check(ctx, "    Pipe on the other side", &side);
+            G.drawflag = (uint32_t)mat << 16 | (p500 ? RAIL_500 : 0) | (pipe ? RAIL_PIPE : 0) | (pipe && side ? RAIL_SIDE : 0);
+            if (G.drawflag != was) G.need = 1;
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (nk_button_label(ctx, "Back a point")) { if (G.dn > 0) G.dn--; }
             if (nk_button_label(ctx, "Finish rail")) draw_finish();
@@ -2929,20 +2956,28 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_layout_row_dynamic(ctx, row - 6, 1);
             snprintf(t, sizeof t, "Grind rails (%d)", G.s.nrail);
             check(ctx, t, &G.rail);
-            if (G.rail && G.s.nrail > 0) {               /* m29k: by type */
-                check(ctx, "    Colour them by type", &G.rbytype);
+            if (G.rail && G.s.nrail > 0) {               /* m29k, m32: by what they are */
+                check(ctx, "    Show what each rail is", &G.rbytype);
                 if (G.rbytype) {
-                    types_count();
-                    for (k = 0; k < G.ntval; k++) {
+                    static const char *const nm[RC_N] = { "Metal", "Concrete", "Cable", "Other", "500 points", "Half-pipe edge" };
+                    int n[RC_N];
+                    rails_count(n);
+                    for (k = 0; k < RC_N; k++) {
+                        struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
                         struct nk_rect b;
+                        const uint8_t *c = rail_colour((uint32_t)k << 16);
+                        if (!n[k]) continue;
                         nk_layout_row_template_begin(ctx, row - 10);
-                        nk_layout_row_template_push_static(ctx, 34);
+                        nk_layout_row_template_push_static(ctx, 44);
                         nk_layout_row_template_push_dynamic(ctx);
                         nk_layout_row_template_end(ctx);
                         b = nk_widget_bounds(ctx);
-                        nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(b.x + 20, b.y + 5, 10, b.h - 10), 2, nk_rgb(s_tcol[k][0], s_tcol[k][1], s_tcol[k][2]));
+                        b.x += 20; b.y += b.h / 2 - 3; b.w = 20; b.h = 6;
+                        if (k == RC_PIPE) { nk_fill_rect(cv, nk_rect(b.x, b.y, 8, 6), 1, dim); nk_fill_rect(cv, nk_rect(b.x + 12, b.y, 8, 6), 1, dim); }
+                        else if (k == RC_500) { nk_fill_rect(cv, b, 1, dim); nk_fill_rect(cv, nk_rect(b.x, b.y + 2, 20, 2), 0, nk_rgb(255, 255, 255)); }
+                        else nk_fill_rect(cv, b, 1, nk_rgb(c[0], c[1], c[2]));
                         nk_spacing(ctx, 1);
-                        nk_labelf(ctx, NK_TEXT_LEFT, "Type %X%s (%d)", G.tval[k], type_note(G.tval[k]), G.tcount[k]);
+                        nk_labelf(ctx, NK_TEXT_LEFT, "%s: %d", nm[k], n[k]);
                     }
                     nk_layout_row_dynamic(ctx, row - 6, 1);
                 }

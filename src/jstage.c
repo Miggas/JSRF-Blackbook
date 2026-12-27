@@ -13,7 +13,7 @@
 const JSSurf jst_surf[JST_NSURF] = {
     { 0, "Pass through", 90, 45, 109 },
     { 1, "Floor", 65, 138, 214 },
-    { 2, "Unknown (2)", 126, 147, 147 },
+    { 2, "Floor (2)", 126, 147, 147 },        /* m32: the game treats it as Floor everywhere (its code, and seen on roofs and half-pipes) */
     { 4, "Wall", 214, 138, 65 },
     { 8, "Unknown (8)", 150, 160, 120 },
     { 16, "Stairs", 218, 225, 40 },
@@ -327,7 +327,7 @@ static void read_rails(Build *b, const uint8_t *B, size_t n)
                 uint32_t *rf = (uint32_t *)arr_add(&b->rf, 1);
                 float *p = (float *)arr_add(&b->rp, pc), *nn = (float *)arr_add(&b->rnrm, pc);
                 if (!rs || !rn || !rf || !p || !nn) { free(seen); return; }
-                *rf = u32(B + h + 8);           /* m29m: its type (0: 10 points, 1: 500) */
+                *rf = u32(B + h + 8);           /* m29m: what it is (stage3d.c, m32) */
                 *rs = (int)(b->rp.n - pc);
                 *rn = (int)pc;
                 for (q = 0; q < pc; q++) {
