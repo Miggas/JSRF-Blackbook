@@ -1,0 +1,2 @@
+/* the Windows program's icon (build.bat); SDL gives its window the same one */
+1 ICON "jsrf_blackbook.ico"

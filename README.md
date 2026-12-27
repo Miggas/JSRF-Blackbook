@@ -1,4 +1,11 @@
-# JSRF Blackbook
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="art/banner_dark.png">
+  <img src="art/banner_light.png" alt="JSRF Blackbook" width="620">
+</picture>
+
+</div>
 
 **A modding tool for Jet Set Radio Future.** Repaint its textures and graffiti, swap its models, replace its music and sounds, and edit its stages, right in your game folder. For Windows and Linux (Steam Deck included).
 

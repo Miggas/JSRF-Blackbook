@@ -59,7 +59,8 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m39"
+#define TOOL_VERSION "m40"
+#include "icon_png.h"
 
 /* ---- the files ---- */
 
@@ -2626,6 +2627,15 @@ int main(int argc, char **argv)
     win = SDL_CreateWindow("JSRF Blackbook " TOOL_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                            1280, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (shot ? 0 : SDL_WINDOW_MAXIMIZED));   /* m29u: maximized */
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+#ifndef _WIN32                                  /* on Windows it's the program's own (art/jsrf_blackbook.rc) */
+    {
+        int iw, ih, ic;
+        unsigned char *ip = stbi_load_from_memory(icon_png, (int)sizeof icon_png, &iw, &ih, &ic, 4);
+        SDL_Surface *is = ip ? SDL_CreateRGBSurfaceWithFormatFrom(ip, iw, ih, 32, iw * 4, SDL_PIXELFORMAT_RGBA32) : NULL;
+        if (is) { SDL_SetWindowIcon(win, is); SDL_FreeSurface(is); }
+        stbi_image_free(ip);
+    }
+#endif
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!ren) ren = SDL_CreateRenderer(win, -1, 0);
     paint_set_overlay(v3d_draw_uv);                 /* m5b: Wires over the painting */
