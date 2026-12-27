@@ -126,7 +126,7 @@ static void surf_count(void)                    /* how many triangles of each su
     memset(G.scount, 0, sizeof G.scount);
     for (k = 0; k < G.s.nct; k++) G.scount[jst_surf_index(G.s.csurf[k])]++;
 }
-enum { BR_TRI, BR_FACE, BR_PART };              /* m38: a click paints a triangle; the surface round it, up to a sharp edge or another type; every one joined to it */
+enum { BR_TRI, BR_SURFACE, BR_PART };              /* m38: a click paints a triangle; the surface round it, up to a sharp edge or another type; every one joined to it */
 static void brush_reset(void)                   /* the triangles or their types changed */
 {
     free(G.cadj); G.cadj = NULL;
@@ -309,7 +309,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.rbytype = 1;                              /* m32 */
     surf_count();
     G.surfsaved = 0;
-    G.brush = 0; G.btype = jst_surf_index(32); G.bhow = BR_FACE; G.bat = -1;   /* m38 */
+    G.brush = 0; G.btype = jst_surf_index(32); G.bhow = BR_TRI; G.bat = -1;   /* m38 */
     for (k = 0; k < JST_NSURF; k++) G.surf[k] = 1;
     G.vv = (float *)malloc(sizeof(float) * 3 * (size_t)(G.s.nv + 1));
     G.cv = (float *)malloc(sizeof(float) * 3 * (size_t)(G.s.ncv + 1));
@@ -1553,7 +1553,7 @@ static void brush_mark(int t)
         for (k = 0; k < 3; k++) {
             int o = G.cadj[c * 3 + k];
             if (o < 0 || G.cmark[o] || ct_gone(o)) continue;
-            if (G.bhow == BR_FACE) {            /* the same type, bending less than 30 degrees at the edge */
+            if (G.bhow == BR_SURFACE) {            /* the same type, bending less than 30 degrees at the edge */
                 ct_normal(o, b);
                 if (G.s.csurf[o] != G.s.csurf[t] || a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.866f) continue;
             }
@@ -2874,7 +2874,7 @@ static int ed_save(char *msg, size_t msgn)
         l = strlen(msg);
         made = 0;                               /* m38: and the surfaces */
         for (k = 0; k < G.s.ncmodel; k++) made += surf_edited(k);
-        if (made && l < msgn) snprintf(msg + l, msgn - l, " Surfaces: %d triangles painted.", made);
+        if (made && l < msgn) snprintf(msg + l, msgn - l, " Surfaces: %d faces painted.", made);
     }
     G.dirty = 0;
     return 0;
@@ -3137,7 +3137,7 @@ static void hover_text(char *out, size_t n)
         }
         snprintf(out, n, "Collision: %s (flags %u)", jst_surf[s].name, G.s.csurf[i]);
         if (kind >= 0) snprintf(out + strlen(out), n - strlen(out), ", ground kind %d", kind);
-        if (G.brush && (kind = brush_changes()) > 0) snprintf(out + strlen(out), n - strlen(out), ".   A click makes %d triangle%s %s", kind, kind == 1 ? "" : "s", jst_surf[G.btype].name);
+        if (G.brush && (kind = brush_changes()) > 0) snprintf(out + strlen(out), n - strlen(out), ".   A click makes %d face%s %s", kind, kind == 1 ? "" : "s", jst_surf[G.btype].name);
     } else if ((l == ID_STAGE || l == ID_SEE || l == ID_PROP) && (int)i < G.s.nt) {
         int t = G.s.ttex[i];
         const char *what = l == ID_STAGE ? "Stage model" : l == ID_SEE ? "Stage model (see-through)" : "Prop";
@@ -3193,7 +3193,7 @@ static uint32_t rail_options(struct nk_context *ctx, float row, uint32_t v)
 /* m38: the surface tool: the type to paint, and what a click takes */
 static void brush_panel(struct nk_context *ctx, float row)
 {
-    static const char *hows[3] = { "One triangle", "The surface", "All joined to it" };
+    static const char *hows[3] = { "One face", "The surface round it", "All joined to it" };
     int k, how;
     nk_layout_row_dynamic(ctx, row - 8, 1);
     nk_label_colored(ctx, "Paint it as:", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
