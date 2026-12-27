@@ -9,6 +9,7 @@
  *
  * The window is drawn with Nuklear (third_party/nuklear) on SDL2, as the
  * launcher's. File formats: see jtex.h. */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,7 +60,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m41"
+#define TOOL_VERSION "m42"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -1965,7 +1966,8 @@ typedef struct { int n, same, wrote, bad; int moved, tested; char diff[200]; } R
 
 static void stage_rel(char *out, size_t n, const char *file)
 {
-    snprintf(out, n, "%s/%s", s_stage_custom ? "Media/Stage/Custom" : "Media/Stage", file);
+    if (!strncmp(file, "Mission/", 8)) snprintf(out, n, "Media/%s", file);   /* m42: a mission's */
+    else snprintf(out, n, "%s/%s", s_stage_custom ? "Media/Stage/Custom" : "Media/Stage", file);
 }
 
 static int rb_cb(const char *file, const uint8_t *d, size_t n, int same, void *u)
@@ -2028,6 +2030,46 @@ static void stage_rebuild(int moved)
     }
 }
 
+/* a file's original put back: 1 done, 0 there's none, -1 it couldn't be */
+static int put_back(const char *rel)
+{
+    char bak[LPATH], p[LPATH], cp[LPATH];
+    backup_path(bak, rel);
+    if (!is_file(bak)) return 0;
+    game_path(p, rel);
+    if (!copy_file(bak, p)) return -1;
+    cache_path(cp, rel);
+    if (is_file(cp)) {
+        size_t sz = 0;
+        char *b = read_file(bak, &sz);
+        if (b) write_cache(cp, (const uint8_t *)b, sz);
+        free(b);
+    }
+    remove_file(bak);
+    return 1;
+}
+
+/* m42: the stage's missions with an original kept: those whose first four bytes are its number (Stg11: 1, 0, 1, 0) */
+struct mis_back { char dir[LPATH]; uint8_t st[4]; int n, bad; };
+static void mis_back_cb(const char *name, bool isdir, void *u)
+{
+    struct mis_back *m = (struct mis_back *)u;
+    char p[LPATH], rel[512];
+    uint8_t h[4];
+    FILE *f;
+    int ok, r;
+    if (isdir) return;
+    pjoin(p, m->dir, name);
+    if (!(f = fopen(p, "rb"))) return;
+    ok = fread(h, 1, 4, f) == 4 && !memcmp(h, m->st, 4);
+    fclose(f);
+    if (!ok) return;
+    snprintf(rel, sizeof rel, "Media/Mission/%s", name);
+    r = put_back(rel);
+    m->n += r > 0;
+    m->bad += r < 0;
+}
+
 static void stage_put_back(void)
 {
     const JStage *st = s3d_stage();
@@ -2041,23 +2083,23 @@ static void stage_put_back(void)
         int k, lc;
         for (lc = 0; lc < 2; lc++)
             for (k = 0; k < (int)(sizeof ext / sizeof ext[0]); k++) {
-                char file[64], rel[512], bak[LPATH], p[LPATH], cp[LPATH];
+                char file[64], rel[512];
+                int r;
                 snprintf(file, sizeof file, "%s%s%s", lc ? "stg" : "Stg", name + 3, ext[k]);
                 stage_rel(rel, sizeof rel, file);
-                backup_path(bak, rel);
-                if (!is_file(bak)) continue;
-                game_path(p, rel);
-                if (!copy_file(bak, p)) { bad++; continue; }
-                cache_path(cp, rel);
-                if (is_file(cp)) {
-                    size_t sz = 0;
-                    char *b = read_file(bak, &sz);
-                    if (b) write_cache(cp, (const uint8_t *)b, sz);
-                    free(b);
-                }
-                remove_file(bak);
-                n++;
+                r = put_back(rel);
+                n += r > 0;
+                bad += r < 0;
             }
+    }
+    if (isdigit((unsigned char)name[3]) && isdigit((unsigned char)name[4])) {   /* m42: and its missions' (the graffiti) */
+        struct mis_back m;
+        memset(&m, 0, sizeof m);
+        m.st[0] = (uint8_t)(name[4] - '0'); m.st[2] = (uint8_t)(name[3] - '0');
+        backup_path(m.dir, "Media/Mission");
+        if (is_dir(m.dir)) list_dir(m.dir, mis_back_cb, &m);
+        n += m.n;
+        bad += m.bad;
     }
     open_stage(name, s_stage_custom);
     snprintf(s_msg, sizeof s_msg, n ? "%s: %d original file%s put back%s." : "%s: no changed files to put back.",

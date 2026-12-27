@@ -13,7 +13,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
+- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and remove graffiti.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -67,6 +67,8 @@ What a rail is:
 | Half-pipe edge | off or on, and the side the pipe is on | dashed |
 
 Some plain railings in the game are marked as half-pipe edges too; without a half-pipe beside them it does nothing.
+
+**Graffiti.** Tick **Graffiti** to see where every graffiti of the stage goes, coloured by size. Click one and press **Remove** (Del) to take it out. The story's missions each have their own copy of the list, so a change goes into all of them; test runs and versus modes have their own graffiti, picked from the list under the tick. A mission that waits for graffiti to be sprayed keeps at least one.
 
 **Surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one face (a triangle). To paint more at once, set **A click takes** to the surface round it, up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
 
