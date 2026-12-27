@@ -59,7 +59,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m33"
+#define TOOL_VERSION "m34"
 
 /* ---- the files ---- */
 
@@ -2750,7 +2750,7 @@ int main(int argc, char **argv)
             }
             if (f < 42) goto present;
         }
-        if (shot && (s_preview || s_sel_snd >= 0 || s_stage_view)) {   /* m7: or a sound; m26: or a stage */
+        if (shot && (s_preview || s_sel_snd >= 0 || s_stage_view) && !getenv("MT_STAY")) {   /* m7: or a sound; m26: or a stage; MT_STAY: left open, for a mouse */
             static int frames;
             if (++frames == 5) {
                 SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, ww, wh, 32, SDL_PIXELFORMAT_ABGR8888);

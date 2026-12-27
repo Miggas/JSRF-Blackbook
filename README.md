@@ -42,7 +42,16 @@ Pick a stage to open it in 3D. Drag to look around, W A S D to move (Shift is fa
 
 **Props and map pieces.** Click one to pick it; Shift+click picks more pieces of the map. Move it with the mouse (G) or type its place, turn it (`[` and `]`), copy it (Ctrl+D) or delete it (Del). A piece's collision and rails go with it. **+ Touching** and **+ Inside** pick what belongs to it, like a roof's posts.
 
-**Grind rails.** Press **Draw rail** (R), click along surfaces, then **Finish rail**. A rail has three parts, shown on the rails in the view and chosen when you draw one:
+**Grind rails.** Press **Draw rail** (R), click along surfaces, then **Finish rail**.
+
+To change a rail that's already there, click it. You can then:
+- set what it is (the table below),
+- drag its points over the stage's surfaces (hold Shift to keep their height), or type their place,
+- add points before or after the picked one, or delete it (Del),
+- raise and lower the point or the whole rail (Page Up / Page Down),
+- delete the rail (Del, with no point picked).
+
+What a rail is:
 
 | Part | Choices | In the view |
 | --- | --- | --- |

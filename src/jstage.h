@@ -120,7 +120,8 @@ typedef struct {
     float *rp0, *rnrm0;                 /* rail points and normals as read */
     int *rpiece;                        /* a rail's piece (-1) */
     int *rsrc;                          /* m29g: a copied rail's source (-1) */
-    uint32_t *rflag;                    /* m29m: what a rail is, as read (its parts: stage3d.c, m32) */
+    uint32_t *rflag;                    /* m29m: what a rail is (its parts: stage3d.c, m32) */
+    uint8_t *rstate;                    /* m34: JST_RAIL_ bits: edited since it was read, deleted */
     JSProp *props; int nprop;           /* m28 */
 } JStage;
 
@@ -139,6 +140,13 @@ void jst_piece_update(JStage *s, int k);
 int  jst_piece_copy(JStage *s, const int *set, int n);
 int  jst_cmodel_split(JStage *s, int ci, const uint8_t *take, int to);   /* m29i */
 int  jst_rail_add(JStage *s, const float *pts, const float *nrm, int n);   /* m29j */
+/* m34: rail r edited: its n points and normals now, as they are in the stage (its piece's move
+ * is taken off them). The points it had stay where they were in the arrays, for undo, unless
+ * in_place (a drag: the same number of points again). 0 done */
+enum { JST_RAIL_EDITED = 1, JST_RAIL_DELETED = 2 };
+int  jst_rail_set(JStage *s, int r, const float *pts, const float *nrm, int n, int in_place);
+void jst_rail_update(JStage *s, int r);     /* placed again from its points as read and its piece */
+int  jst_rail_gone(const JStage *s, int r); /* deleted, or its piece is */
 /* m28: the prop a triangle belongs to, -1 none */
 int  jst_prop_of_tri(const JStage *s, int tri);
 /* the stage's name from one of its files' names ("stg30_02.dat" -> "Stg30"); 0 not a stage file */

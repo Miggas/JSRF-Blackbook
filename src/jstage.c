@@ -548,7 +548,7 @@ void jst_free(JStage *s)
     for (i = 0; i < s->nprop; i++) free(s->props[i].local);
     free(s->props);
     for (i = 0; i < s->npiece; i++) { free(s->pieces[i].v); free(s->pieces[i].t); free(s->pieces[i].cm); free(s->pieces[i].rail); }
-    free(s->rp0); free(s->rnrm0); free(s->rpiece); free(s->rsrc);
+    free(s->rp0); free(s->rnrm0); free(s->rpiece); free(s->rsrc); free(s->rstate);
     free(s->pieces); free(s->models); free(s->tpiece); free(s->vpiece); free(s->p0); free(s->cp0);
     free(s->cmodels); free(s->cpiece); free(s->ctpiece);
     memset(s, 0, sizeof *s);
@@ -660,6 +660,7 @@ static void build_pieces(JStage *s)
     s->rpiece = (int *)malloc(sizeof(int) * (size_t)(s->nrail + 1));
     s->rsrc = (int *)malloc(sizeof(int) * (size_t)(s->nrail + 1));
     if (s->rsrc) for (i = 0; i < s->nrail; i++) s->rsrc[i] = -1;
+    s->rstate = (uint8_t *)calloc((size_t)s->nrail + 1, 1);
     if (s->rp0 && s->rnrm0 && s->rpiece) {
         memcpy(s->rp0, s->rp, sizeof(float) * 3 * (size_t)s->nrp);
         memcpy(s->rnrm0, s->rnrm, sizeof(float) * 3 * (size_t)s->nrp);
@@ -750,6 +751,45 @@ static void build_pieces(JStage *s)
     }
 }
 
+int jst_rail_gone(const JStage *s, int r)
+{
+    return (s->rstate && s->rstate[r] & JST_RAIL_DELETED) || (s->rpiece && s->rpiece[r] >= 0 && s->pieces[s->rpiece[r]].removed);
+}
+
+static int rail_moved(const JStage *s, int r)   /* its piece was moved or turned */
+{
+    const JSPiece *pc = s->rpiece && s->rpiece[r] >= 0 ? &s->pieces[s->rpiece[r]] : NULL;
+    return pc && (pc->yaw != 0 || pc->t3[0] != 0 || pc->t3[1] != 0 || pc->t3[2] != 0);
+}
+
+/* m34: a rail's points and normals from those as read: turned and moved as its piece is */
+void jst_rail_update(JStage *s, int r)
+{
+    const JSPiece *pc;
+    size_t at = (size_t)s->rs[r] * 3;
+    float a, c, sn;
+    int i;
+    if (!s->rp0 || !s->rnrm0 || !s->rpiece) return;
+    if (!rail_moved(s, r)) {                   /* exactly as read */
+        memcpy(s->rp + at, s->rp0 + at, sizeof(float) * 3 * (size_t)s->rn[r]);
+        memcpy(s->rnrm + at, s->rnrm0 + at, sizeof(float) * 3 * (size_t)s->rn[r]);
+        return;
+    }
+    pc = &s->pieces[s->rpiece[r]];
+    a = pc->yaw * 3.14159265f / 180.0f; c = cosf(a); sn = sinf(a);
+    for (i = 0; i < s->rn[r]; i++) {
+        size_t q = at + (size_t)i * 3;
+        const float *a0 = s->rp0 + q, *n0 = s->rnrm0 + q;
+        float dx = a0[0] - pc->pv[0], dz = a0[2] - pc->pv[2];
+        s->rp[q] = pc->pv[0] + dx * c + dz * sn + pc->t3[0];
+        s->rp[q + 1] = a0[1] + pc->t3[1];
+        s->rp[q + 2] = pc->pv[2] - dx * sn + dz * c + pc->t3[2];
+        s->rnrm[q] = n0[0] * c + n0[2] * sn;
+        s->rnrm[q + 1] = n0[1];
+        s->rnrm[q + 2] = -n0[0] * sn + n0[2] * c;
+    }
+}
+
 /* piece k's vertices (and its collision) placed again: turned about its middle, then moved */
 void jst_piece_update(JStage *s, int k)
 {
@@ -766,20 +806,7 @@ void jst_piece_update(JStage *s, int k)
         o[1] = q[1] + pc->t3[1];
         o[2] = pc->pv[2] - dx * sn + dz * c + pc->t3[2];
     }
-    for (j = 0; j < pc->nrail && s->rp0; j++) {    /* its rails, points and normals */
-        int r = pc->rail[j];
-        for (i = 0; i < s->rn[r]; i++) {
-            size_t q = (size_t)(s->rs[r] + i) * 3;
-            const float *a0 = s->rp0 + q, *n0 = s->rnrm0 + q;
-            float dx = a0[0] - pc->pv[0], dz = a0[2] - pc->pv[2];
-            s->rp[q] = pc->pv[0] + dx * c + dz * sn + pc->t3[0];
-            s->rp[q + 1] = a0[1] + pc->t3[1];
-            s->rp[q + 2] = pc->pv[2] - dx * sn + dz * c + pc->t3[2];
-            s->rnrm[q] = n0[0] * c + n0[2] * sn;
-            s->rnrm[q + 1] = n0[1];
-            s->rnrm[q + 2] = -n0[0] * sn + n0[2] * c;
-        }
-    }
+    for (j = 0; j < pc->nrail; j++) jst_rail_update(s, pc->rail[j]);
     for (j = 0; j < pc->ncm; j++) {
         const JSCModel *cm = &s->cmodels[pc->cm[j]];
         for (i = 0; i < cm->nv; i++) {
@@ -801,6 +828,36 @@ static int grow(void *pp, size_t bytes)
     if (!n) return -1;
     *p = n;
     return 0;
+}
+
+/* m34: room for n more rail points; the first's number, -1 out of memory */
+static int rail_points_new(JStage *s, int n)
+{
+    size_t bytes = sizeof(float) * 3 * (size_t)(s->nrp + n);
+    int at = s->nrp;
+    if (grow(&s->rp, bytes) || grow(&s->rnrm, bytes) || grow(&s->rp0, bytes) || grow(&s->rnrm0, bytes)) return -1;
+    s->nrp += n;
+    return at;
+}
+/* a new rail with room for n points (no piece, no source, flags 0); its number, -1 out of memory */
+static int rail_new(JStage *s, int n)
+{
+    int nr = s->nrail, at;
+    size_t c = (size_t)nr + 1;
+    if (!s->rp0 || !s->rnrm0 || !s->rsrc || !s->rpiece || !s->rstate) return -1;
+    if (grow(&s->rs, sizeof(int) * c) || grow(&s->rn, sizeof(int) * c) || grow(&s->rflag, sizeof(uint32_t) * c)
+        || grow(&s->rpiece, sizeof(int) * c) || grow(&s->rsrc, sizeof(int) * c) || grow(&s->rstate, c) || (at = rail_points_new(s, n)) < 0)
+        return -1;
+    s->rs[nr] = at; s->rn[nr] = n; s->rflag[nr] = 0; s->rpiece[nr] = s->rsrc[nr] = -1; s->rstate[nr] = 0;
+    s->nrail = nr + 1;
+    return nr;
+}
+/* its points, both as read and as they are now */
+static void rail_put(JStage *s, int r, const float *pts, const float *nrm)
+{
+    size_t at = (size_t)s->rs[r] * 3, bytes = sizeof(float) * 3 * (size_t)s->rn[r];
+    memmove(s->rp + at, pts, bytes); memcpy(s->rp0 + at, s->rp + at, bytes);
+    memmove(s->rnrm + at, nrm, bytes); memcpy(s->rnrm0 + at, s->rnrm + at, bytes);
 }
 
 int jst_piece_copy(JStage *s, const int *set, int n)
@@ -897,21 +954,12 @@ int jst_piece_copy(JStage *s, const int *set, int n)
         }
         /* its rails */
         for (i = 0; i < src->nrail; i++) {
-            int r = src->rail[i], nr = s->nrail, nrp0 = s->nrp, cnt = s->rn[r];
-            if (grow(&s->rs, sizeof(int) * (size_t)(nr + 1)) || grow(&s->rn, sizeof(int) * (size_t)(nr + 1))
-                || grow(&s->rflag, sizeof(uint32_t) * (size_t)(nr + 1))
-                || grow(&s->rpiece, sizeof(int) * (size_t)(nr + 1)) || grow(&s->rsrc, sizeof(int) * (size_t)(nr + 1))
-                || grow(&s->rp, sizeof(float) * 3 * (size_t)(nrp0 + cnt)) || grow(&s->rnrm, sizeof(float) * 3 * (size_t)(nrp0 + cnt))
-                || grow(&s->rp0, sizeof(float) * 3 * (size_t)(nrp0 + cnt)) || grow(&s->rnrm0, sizeof(float) * 3 * (size_t)(nrp0 + cnt)))
-                return -1;
-            memcpy(s->rp + (size_t)nrp0 * 3, s->rp + (size_t)s->rs[r] * 3, sizeof(float) * 3 * (size_t)cnt);
-            memcpy(s->rnrm + (size_t)nrp0 * 3, s->rnrm + (size_t)s->rs[r] * 3, sizeof(float) * 3 * (size_t)cnt);
-            memcpy(s->rp0 + (size_t)nrp0 * 3, s->rp + (size_t)s->rs[r] * 3, sizeof(float) * 3 * (size_t)cnt);
-            memcpy(s->rnrm0 + (size_t)nrp0 * 3, s->rnrm + (size_t)s->rs[r] * 3, sizeof(float) * 3 * (size_t)cnt);
-            s->rs[nr] = nrp0; s->rn[nr] = cnt; s->rpiece[nr] = np; s->rsrc[nr] = r;
-            s->rflag[nr] = s->rflag[r];
-            s->nrail = nr + 1;
-            s->nrp = nrp0 + cnt;
+            int r = src->rail[i], nr;
+            if (jst_rail_gone(s, r)) continue;      /* m34 */
+            nr = rail_new(s, s->rn[r]);
+            if (nr < 0) return -1;
+            rail_put(s, nr, s->rp + (size_t)s->rs[r] * 3, s->rnrm + (size_t)s->rs[r] * 3);
+            s->rpiece[nr] = np; s->rsrc[nr] = r; s->rflag[nr] = s->rflag[r];
             pc = &s->pieces[np];
             if (grow(&pc->rail, sizeof(int) * (size_t)(pc->nrail + 1))) return -1;
             pc->rail[pc->nrail++] = nr;
@@ -1087,12 +1135,18 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_rails.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Blackbook: %s's grind rails (%d), a line each\n", s->name, s->nrail);
-    for (i = 0; i < s->nrp; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->rp[i * 3], s->rp[i * 3 + 1], s->rp[i * 3 + 2]);
-    for (k = 0; k < s->nrail; k++) {
-        fprintf(f, "o rail_%d\nl", k);
-        for (i = 0; i < s->rn[k]; i++) fprintf(f, " %d", s->rs[k] + i + 1);
-        fprintf(f, "\n");
+    for (k = 0, i = 0; k < s->nrail; k++) i += !jst_rail_gone(s, k);
+    fprintf(f, "# JSRF Blackbook: %s's grind rails (%d), a line each\n", s->name, i);
+    {
+        int v = 1;                              /* the vertices are counted from 1 */
+        for (k = 0; k < s->nrail; k++) {
+            const float *q = s->rp + (size_t)s->rs[k] * 3;
+            if (jst_rail_gone(s, k)) continue;
+            for (i = 0; i < s->rn[k]; i++) fprintf(f, "v %.4f %.4f %.4f\n", q[i * 3], q[i * 3 + 1], q[i * 3 + 2]);
+            fprintf(f, "o rail_%d\nl", k);
+            for (i = 0; i < s->rn[k]; i++) fprintf(f, " %d", v++);
+            fprintf(f, "\n");
+        }
     }
     fclose(f);
     return 0;
@@ -1154,20 +1208,36 @@ int jst_cmodel_split(JStage *s, int ci, const uint8_t *take, int to)
  * Its number, or -1 */
 int jst_rail_add(JStage *s, const float *pts, const float *nrm, int n)
 {
-    int nr = s->nrail, nrp0 = s->nrp;
-    if (n < 2 || !s->rp0 || !s->rsrc || !s->rpiece) return -1;
-    if (grow(&s->rs, sizeof(int) * (size_t)(nr + 1)) || grow(&s->rn, sizeof(int) * (size_t)(nr + 1))
-        || grow(&s->rflag, sizeof(uint32_t) * (size_t)(nr + 1))
-        || grow(&s->rpiece, sizeof(int) * (size_t)(nr + 1)) || grow(&s->rsrc, sizeof(int) * (size_t)(nr + 1))
-        || grow(&s->rp, sizeof(float) * 3 * (size_t)(nrp0 + n)) || grow(&s->rnrm, sizeof(float) * 3 * (size_t)(nrp0 + n))
-        || grow(&s->rp0, sizeof(float) * 3 * (size_t)(nrp0 + n)) || grow(&s->rnrm0, sizeof(float) * 3 * (size_t)(nrp0 + n)))
-        return -1;
-    memcpy(s->rp + (size_t)nrp0 * 3, pts, sizeof(float) * 3 * (size_t)n);
-    memcpy(s->rp0 + (size_t)nrp0 * 3, pts, sizeof(float) * 3 * (size_t)n);
-    memcpy(s->rnrm + (size_t)nrp0 * 3, nrm, sizeof(float) * 3 * (size_t)n);
-    memcpy(s->rnrm0 + (size_t)nrp0 * 3, nrm, sizeof(float) * 3 * (size_t)n);
-    s->rs[nr] = nrp0; s->rn[nr] = n; s->rpiece[nr] = -1; s->rsrc[nr] = -1; s->rflag[nr] = 0;
-    s->nrail = nr + 1;
-    s->nrp = nrp0 + n;
-    return nr;
+    int r = n < 2 ? -1 : rail_new(s, n);
+    if (r >= 0) rail_put(s, r, pts, nrm);
+    return r;
+}
+
+int jst_rail_set(JStage *s, int r, const float *pts, const float *nrm, int n, int in_place)
+{
+    int i, k;
+    if (r < 0 || r >= s->nrail || n < 2 || !s->rp0 || !s->rnrm0 || !s->rpiece || !s->rstate) return -1;
+    if (!in_place || n != s->rn[r]) {
+        int at = rail_points_new(s, n);
+        if (at < 0) return -1;
+        s->rs[r] = at; s->rn[r] = n;
+    }
+    rail_put(s, r, pts, nrm);
+    s->rstate[r] |= JST_RAIL_EDITED;
+    if (rail_moved(s, r)) {                     /* as read: before its piece was moved and turned */
+        const JSPiece *pc = &s->pieces[s->rpiece[r]];
+        float a = pc->yaw * 3.14159265f / 180.0f, c = cosf(a), sn = sinf(a);
+        for (i = 0; i < n; i++) {
+            float *p = s->rp0 + (size_t)(s->rs[r] + i) * 3, *m = s->rnrm0 + (size_t)(s->rs[r] + i) * 3, d[3], x;
+            for (k = 0; k < 3; k++) d[k] = p[k] - pc->t3[k];
+            d[0] -= pc->pv[0]; d[2] -= pc->pv[2];
+            p[0] = pc->pv[0] + d[0] * c - d[2] * sn;
+            p[1] = d[1];
+            p[2] = pc->pv[2] + d[0] * sn + d[2] * c;
+            x = m[0];
+            m[0] = x * c - m[2] * sn;
+            m[2] = x * sn + m[2] * c;
+        }
+    }
+    return 0;
 }

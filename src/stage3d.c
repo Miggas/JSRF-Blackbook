@@ -69,7 +69,10 @@ static struct {
     int press, pmoved;
     float px0, py0;
     uint8_t kprev[SDL_NUM_SCANCODES];
-    struct Undo { int n; float (*r)[12]; uint8_t *rm; int np; float (*pc)[4]; uint8_t *prm; } undo[64];
+    struct Undo {
+        int n; float (*r)[12]; uint8_t *rm; int np; float (*pc)[4]; uint8_t *prm;
+        int nr; struct RailWas { int rs, rn; uint32_t flag; uint8_t state; } *rail;   /* m34 */
+    } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
     int *pset, npset, cpset;               /* ... the pieces picked together */
     uint8_t *inset;                        /* a piece's picked or not */
@@ -79,6 +82,8 @@ static struct {
     int *tset0;                            /* their triangle sets as read */
     int *tset_own;                         /* m29d: a moved model's own copy of its triangles (-1) */
     int ncm0, nrail0, nmod0, nnew, lastdat;   /* m29g: counts as read; new models made; the .dat they go in */
+    int srail0;                            /* m34: the viewer's rails as read (nrail0: the file's, which can have
+                                            * more: a deleted rail stays in it, in no list) */
     int *newid;                            /* m29g: a stage model's copies' new model id (-1) */
     float (*chbase)[22];                   /* m29g: a copied collision model's head where it started */
     /* m29o: car routes and mission chains on this stage */
@@ -91,11 +96,14 @@ static struct {
     int help;                              /* m29t: the shortcuts window open */
     int *fgcell, *fgtri, fgw, fgh;         /* the floor's triangles by 64-unit squares, for the test */
     float fgx0, fgz0;
-    uint32_t *dflag, drawflag;             /* m29k: a drawn rail's flags (by rail); those for the next one */
+    uint32_t drawflag;                     /* m29k: the next drawn rail's flags */
+    int rsel, rpt;                         /* m34: the rail picked and its point (-1 none) */
+    int rdrag;                             /* its point dragged: 1 pressed, 2 moving */
+    int hrail;                             /* the rail under the mouse (-1) */
+    uint16_t *rb;                          /* the rail seen at each pixel, +1 */
     int rbytype;                          /* m32: rails drawn by what they are */
-    int draw, dn, dok, dsnap, ndrawn;      /* m29j: the grind tool: on, its points, a point under the mouse, snapped (1 corner, 2 edge) */
+    int draw, dn, dok, dsnap;              /* m29j: the grind tool: on, its points, a point under the mouse, snapped (1 corner, 2 edge) */
     float dpts[512][3], dhit[3];
-    int *rfile;                            /* m29g: a copied rail's number in G.ed (-1) */
     int *vset0; uint8_t (*tail0)[8];       /* m29g: the collision models' other parts as read */
     int *cafirst0, *cacount0;
     uint8_t (*cabox0)[24];                 /* the collision areas' boxes as read */
@@ -107,6 +115,7 @@ static struct {
 } G;
 
 static void ed_box(int k, float lo[3], float hi[3]);
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -207,8 +216,10 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     }
     G.pyaw_saved = (float *)calloc((size_t)G.s.npiece + 1, sizeof(float));
     G.nnew = 0; G.lastdat = -1;                 /* m29g */
-    G.draw = G.dn = G.dok = G.ndrawn = 0;       /* m29j */
-    free(G.dflag); G.dflag = NULL; G.drawflag = 0;   /* m29k */
+    G.draw = G.dn = G.dok = 0;       /* m29j */
+    G.drawflag = 0;                             /* m29k */
+    G.rsel = G.rpt = G.hrail = -1; G.rdrag = 0;   /* m34 */
+    G.srail0 = G.s.nrail;
     {                                           /* m29o */
         int k9;
         jp_free(&G.cars);
@@ -294,11 +305,11 @@ void s3d_close(void)
     free_mips();
     {
         int k;
-        for (k = 0; k < G.nundo; k++) { free(G.undo[k].r); free(G.undo[k].rm); free(G.undo[k].pc); free(G.undo[k].prm); }
+        for (k = 0; k < G.nundo; k++) undo_free(&G.undo[k]);
         free(G.ctm); free(G.cm0); free(G.tset0); free(G.tset_own); free(G.cabox0); free(G.pyaw_saved); free(G.rmap);
         G.tset_own = NULL;
-        free(G.newid); free(G.chbase); free(G.rfile); free(G.vset0); free(G.tail0); free(G.cafirst0); free(G.cacount0);
-        G.newid = NULL; G.chbase = NULL; G.rfile = NULL; G.vset0 = NULL; G.tail0 = NULL; G.cafirst0 = NULL; G.cacount0 = NULL;
+        free(G.newid); free(G.chbase); free(G.vset0); free(G.tail0); free(G.cafirst0); free(G.cacount0);
+        G.newid = NULL; G.chbase = NULL; G.vset0 = NULL; G.tail0 = NULL; G.cafirst0 = NULL; G.cacount0 = NULL;
         if (G.list0) for (k = 0; k < G.nlists0; k++) free(G.list0[k]);
         free(G.list0); free(G.nlist0);
         G.rmap = NULL; G.list0 = NULL; G.nlist0 = NULL;
@@ -736,8 +747,8 @@ static void mis_load(void)
     free(m.names);
 }
 
-static int rail_drawn(int r) { return G.ed_ok && r >= G.nrail0 && G.s.rsrc && G.s.rsrc[r] < 0; }   /* m29j; m29n: only where the editor is (else nrail0 is 0: every rail looked drawn, type 0) */
-static uint32_t rail_flags(int r);
+static int rail_drawn(int r) { return r >= G.srail0 && G.s.rsrc && G.s.rsrc[r] < 0; }   /* m29j */
+static uint32_t rail_flags(int r) { return r >= 0 && r < G.s.nrail && G.s.rflag ? G.s.rflag[r] : 0; }   /* m29m */
 /* m32: a rail's flags, as the game's code reads them (Jet2's decompilation; heard and seen in the game):
  * not a list of types but parts that combine. The top 16 bits are its material, which only chooses
  * the grinding sound */
@@ -782,6 +793,7 @@ static void to_cam(const float *p, int n, float *out, const float f[3], const fl
     }
 }
 
+static int s_line_rail;                         /* m34: the lines drawn now are this rail's (+1), 0 none */
 static void line3(const float *a, const float *b, const float f[3], const float r[3], const float u[3], uint8_t cr, uint8_t cg, uint8_t cb, int thick)
 {
     float pa[3], pb[3], ia, ib, ax, ay, bx, by, dx, dy;
@@ -813,6 +825,7 @@ static void line3(const float *a, const float *b, const float f[3], const float 
                 if (iz < G.zb[i] * 0.97f) continue;   /* hidden (a little slack: rails lie on their edges) */
                 o = G.fb + i * 4;
                 o[0] = cr; o[1] = cg; o[2] = cb;
+                if (s_line_rail) G.rb[i] = (uint16_t)s_line_rail;
             }
     }
 }
@@ -870,6 +883,7 @@ static void render(void)
     }
     memset(G.zb, 0, sizeof(float) * (size_t)G.rw * G.rh);
     memset(G.idb, 0, sizeof(uint32_t) * (size_t)G.rw * G.rh);
+    memset(G.rb, 0, sizeof(uint16_t) * (size_t)G.rw * G.rh);
     G.nst = 0;
     to_cam(G.s.p, G.s.nv, G.vv, f, r, u);
     to_cam(G.s.cp, G.s.ncv, G.cv, f, r, u);
@@ -970,7 +984,10 @@ static void render(void)
         int k, q, thick = G.rw >= 900 ? 3 : 2;
         for (k = 0; k < G.s.nrail; k++) {
             int with_picked = G.inset && G.s.rpiece && G.s.rpiece[k] >= 0 && G.inset[G.s.rpiece[k]];   /* m29e */
-            if (G.s.rpiece && G.s.rpiece[k] >= 0 && G.s.pieces[G.s.rpiece[k]].removed) continue;   /* m29 */
+            if (jst_rail_gone(&G.s, k)) continue;
+            s_line_rail = k + 1 < 65536 ? k + 1 : 0;
+            if (k == G.rsel)                       /* m34: picked: a light line round it */
+                for (q = 0; q + 1 < G.s.rn[k]; q++) line3(G.s.rp + (G.s.rs[k] + q) * 3, G.s.rp + (G.s.rs[k] + q + 1) * 3, f, r, u, 235, 255, 255, thick * 2 + 2);
             if (G.rbytype && !with_picked) { rail_lines(k, f, r, u, thick); continue; }   /* m32 */
             for (q = 0; q + 1 < G.s.rn[k]; q++) {
                 const float *a = G.s.rp + (G.s.rs[k] + q) * 3;
@@ -979,6 +996,7 @@ static void render(void)
                 else line3(a, a + 3, f, r, u, 255, 196, 30, thick);
             }
         }
+        s_line_rail = 0;
     }
     {                                               /* m29o: car routes (blue) and mission chains (pink) */
         int k, q, thick = G.rw >= 900 ? 3 : 2;
@@ -1090,12 +1108,19 @@ static void render(void)
 /* ---- m28: the editor (stage editor, level 3): props picked, moved,
  * turned, copied, deleted, with undo; saved through the rebuild (m27) ---- */
 
+static void rail_check(void)                    /* m34: the picked rail and point still there? */
+{
+    if (G.rsel >= G.s.nrail || (G.rsel >= 0 && jst_rail_gone(&G.s, G.rsel))) G.rsel = -1;
+    if (G.rsel < 0 || G.rpt >= G.s.rn[G.rsel]) G.rpt = -1;
+    G.rdrag = 0;
+}
+
 static void ed_snap(void)                       /* the props as they are, before a change */
 {
     struct Undo *u;
     int k;
     if (G.nundo == 64) {                        /* the oldest goes */
-        free(G.undo[0].r); free(G.undo[0].rm); free(G.undo[0].pc); free(G.undo[0].prm);
+        undo_free(&G.undo[0]);
         memmove(&G.undo[0], &G.undo[1], sizeof G.undo[0] * 63);
         G.nundo--;
     }
@@ -1106,7 +1131,12 @@ static void ed_snap(void)                       /* the props as they are, before
     u->np = G.s.npiece;
     u->pc = (float (*)[4])malloc(sizeof(float) * 4 * (size_t)(u->np + 1));
     u->prm = (uint8_t *)malloc((size_t)u->np + 1);
-    if (!u->r || !u->rm || !u->pc || !u->prm) { free(u->r); free(u->rm); free(u->pc); free(u->prm); return; }
+    u->nr = G.s.rstate ? G.s.nrail : 0;
+    u->rail = (struct RailWas *)malloc(sizeof *u->rail * (size_t)(u->nr + 1));
+    if (!u->r || !u->rm || !u->pc || !u->prm || !u->rail) { undo_free(u); return; }
+    for (k = 0; k < u->nr; k++) {
+        u->rail[k].rs = G.s.rs[k]; u->rail[k].rn = G.s.rn[k]; u->rail[k].flag = G.s.rflag[k]; u->rail[k].state = G.s.rstate[k];
+    }
     for (k = 0; k < u->n; k++) { memcpy(u->r[k], G.s.props[k].r, sizeof u->r[k]); u->rm[k] = (uint8_t)G.s.props[k].removed; }
     for (k = 0; k < u->np; k++) {
         const JSPiece *pc = &G.s.pieces[k];
@@ -1136,6 +1166,13 @@ static int ed_undo(void)
         else pp->removed = 1;                   /* a copy made after: gone again */
         jst_prop_update(&G.s, k);
     }
+    for (k = 0; G.s.rstate && k < G.s.nrail; k++) {     /* m34: the rails that differ (their old points are still there) */
+        const struct RailWas *w = &u->rail[k];
+        if (k >= u->nr) { G.s.rstate[k] |= JST_RAIL_DELETED; continue; }   /* made after it */
+        if (w->rs == G.s.rs[k] && w->rn == G.s.rn[k] && w->flag == G.s.rflag[k] && w->state == G.s.rstate[k]) continue;
+        G.s.rs[k] = w->rs; G.s.rn[k] = w->rn; G.s.rflag[k] = w->flag;
+        G.s.rstate[k] = (uint8_t)(w->state | JST_RAIL_EDITED);   /* it may have been saved since: written again */
+    }
     for (k = 0; k < G.s.npiece && k < u->np; k++) {     /* m29: the pieces that differ */
         JSPiece *pc = &G.s.pieces[k];
         if (pc->yaw != u->pc[k][0] || pc->t3[0] != u->pc[k][1] || pc->t3[1] != u->pc[k][2] || pc->t3[2] != u->pc[k][3]
@@ -1148,7 +1185,9 @@ static int ed_undo(void)
     }
     for (k = u->np; k < G.s.npiece; k++)        /* m29g: copies made after it: gone again */
         if (!G.s.pieces[k].removed) { G.s.pieces[k].removed = 1; jst_piece_update(&G.s, k); }
-    free(u->r); free(u->rm); free(u->pc); free(u->prm);
+    for (k = 0; k < G.s.nrail; k++) jst_rail_update(&G.s, k);
+    undo_free(u);
+    rail_check();
     if (G.sel >= 0 && G.s.props[G.sel].removed) G.sel = -1;
     pset_clean();
     G.grab = 0;
@@ -1328,47 +1367,195 @@ static int draw_hit(float mx, float my, float out[3], int *snap)
     return 0;
 }
 
-/* the points drawn made a rail: each point's normal "up" turned to stand square to the rail
- * there (as the game's rails on slopes have it) */
+/* the way a rail goes at point i: between the ways of its two sides (a unit long, or 0) */
+static void rail_dir(const float *pts, int n, int i, float d[3])
+{
+    int k, s;
+    float L;
+    d[0] = d[1] = d[2] = 0;
+    for (s = i - 1; s <= i; s++) {
+        const float *a = pts + s * 3, *b = a + 3;
+        if (s < 0 || s + 1 >= n) continue;
+        L = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+        if (L > 1e-6f) for (k = 0; k < 3; k++) d[k] += (b[k] - a[k]) / L;
+    }
+    L = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (L > 1e-4f) for (k = 0; k < 3; k++) d[k] /= L;
+    else d[0] = d[1] = d[2] = 0;
+}
+
+/* normal m turned to stand square to the way d (as the game's rails on slopes have it); up when it can't */
+static void rail_square(float m[3], const float d[3])
+{
+    float dot = m[0] * d[0] + m[1] * d[1] + m[2] * d[2], L;
+    int k;
+    for (k = 0; k < 3; k++) m[k] -= d[k] * dot;
+    L = sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+    for (k = 0; k < 3; k++) m[k] = L < 1e-2f ? (float)(k == 1) : m[k] / L;
+}
+
+/* m34: normal m turned as much as the rail did there, from the way a to the way b */
+static void rail_turn(float m[3], const float a[3], const float b[3])
+{
+    float x[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };   /* the axis, by the sine */
+    float c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2], xm, y[3];
+    int k;
+    if (x[0] * x[0] + x[1] * x[1] + x[2] * x[2] < 1e-10f || c < -0.999f) return;   /* the same way (or turned right back) */
+    xm = (x[0] * m[0] + x[1] * m[1] + x[2] * m[2]) / (1 + c);
+    y[0] = x[1] * m[2] - x[2] * m[1]; y[1] = x[2] * m[0] - x[0] * m[2]; y[2] = x[0] * m[1] - x[1] * m[0];
+    for (k = 0; k < 3; k++) m[k] = m[k] * c + y[k] + x[k] * xm;
+}
+
+static void rail_changed(void) { G.dirty = 1; G.leave_ask = 0; G.need = 1; }
+
+/* the points drawn made a rail, its normals up */
 static void draw_finish(void)
 {
     if (G.dn >= 2) {
         float nrm[512][3];
-        int i, k, r;
+        int i, r;
         for (i = 0; i < G.dn; i++) {
-            float d[3] = { 0, 0, 0 }, L, up[3] = { 0, 1, 0 }, dot;
-            for (k = 0; k < 3; k++) {
-                if (i + 1 < G.dn) d[k] += G.dpts[i + 1][k] - G.dpts[i][k];
-                if (i > 0) d[k] += G.dpts[i][k] - G.dpts[i - 1][k];
-            }
-            L = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            if (L > 1e-6f) for (k = 0; k < 3; k++) d[k] /= L;
-            dot = d[1];
-            for (k = 0; k < 3; k++) nrm[i][k] = up[k] - d[k] * dot;
-            L = sqrtf(nrm[i][0] * nrm[i][0] + nrm[i][1] * nrm[i][1] + nrm[i][2] * nrm[i][2]);
-            if (L < 1e-4f) { nrm[i][0] = 0; nrm[i][1] = 1; nrm[i][2] = 0; }
-            else for (k = 0; k < 3; k++) nrm[i][k] /= L;
+            float d[3];
+            nrm[i][0] = 0; nrm[i][1] = 1; nrm[i][2] = 0;
+            rail_dir(&G.dpts[0][0], G.dn, i, d);
+            rail_square(nrm[i], d);
         }
+        ed_snap();
         r = jst_rail_add(&G.s, &G.dpts[0][0], &nrm[0][0], G.dn);
-        if (r >= 0) {
-            int *rf = (int *)realloc(G.rfile, sizeof(int) * (size_t)(G.s.nrail + 1));
-            uint32_t *df = (uint32_t *)realloc(G.dflag, sizeof(uint32_t) * (size_t)(G.s.nrail + 1));
-            if (rf) { G.rfile = rf; G.rfile[r] = -1; }
-            if (df) { G.dflag = df; G.dflag[r] = G.drawflag; }   /* m29k */
-            G.ndrawn++;
-            G.dirty = 1;
-        }
+        if (r >= 0) { G.s.rflag[r] = G.drawflag; rail_changed(); }
     }
     G.dn = 0;
     G.need = 1;
 }
 
-/* the last rail drawn taken away (its points none: not drawn, not saved) */
-static void draw_take_back(void)
+/* ---- m34: rails already there: picked, their points moved, added and taken out, what they are, deleted ---- */
+
+/* it's in the file (or made here), so it can be edited */
+static int rail_editable(int r)
 {
-    int r;
-    for (r = G.s.nrail - 1; r >= 0; r--)
-        if (rail_drawn(r) && G.s.rn[r] > 0) { G.s.rn[r] = 0; G.ndrawn--; G.dirty = 1; G.need = 1; return; }
+    return G.ed_ok && r >= 0 && r < G.s.nrail && G.s.rstate && !jst_rail_gone(&G.s, r) && (r >= G.srail0 || (G.rmap && G.rmap[r] >= 0));
+}
+
+static void rail_pick(int r)
+{
+    G.rsel = rail_editable(r) ? r : -1;
+    G.rpt = -1;
+    G.rdrag = 0;
+    G.need = 1;
+}
+
+enum { RE_MOVE, RE_INSERT, RE_REMOVE };
+/* point i of rail r moved to p, a point put in before i at p, or i taken out. The normals there turn
+ * as the rail does; a new point's is between its neighbours'. in_place: a drag going on. 0 done */
+static int rail_edit(int r, int what, int i, const float *p, int in_place)
+{
+    const int n = G.s.rn[r], add = what == RE_INSERT, gone = what == RE_REMOVE, m = n + add - gone;
+    const float *op = G.s.rp + (size_t)G.s.rs[r] * 3, *on = G.s.rnrm + (size_t)G.s.rs[r] * 3;
+    float *pts, *nrm;
+    int j, k, bad = -1;
+    if (m < 2 || i < 0 || i >= n + add) return -1;
+    pts = (float *)malloc(sizeof(float) * 3 * (size_t)m);
+    nrm = (float *)malloc(sizeof(float) * 3 * (size_t)m);
+    if (pts && nrm) {
+        for (j = 0; j < m; j++) {
+            int o = add && j > i ? j - 1 : gone && j >= i ? j + 1 : j;   /* its number before */
+            if (add && j == i) continue;
+            memcpy(pts + j * 3, op + o * 3, 12);
+            memcpy(nrm + j * 3, on + o * 3, 12);
+        }
+        if (!gone) memcpy(pts + i * 3, p, 12);
+        for (j = i - 1; j <= i + 1; j++) {
+            int o = add && j > i ? j - 1 : gone && j >= i ? j + 1 : j;
+            float was[3], now[3];
+            if (j < 0 || j >= m) continue;
+            rail_dir(pts, m, j, now);
+            if (add && j == i) {
+                for (k = 0; k < 3; k++) nrm[j * 3 + k] = (i > 0 ? on[(i - 1) * 3 + k] : 0) + (i < n ? on[i * 3 + k] : 0);
+                rail_square(nrm + j * 3, now);
+            } else {
+                rail_dir(op, n, o, was);
+                rail_turn(nrm + j * 3, was, now);
+            }
+        }
+        bad = jst_rail_set(&G.s, r, pts, nrm, m, in_place);
+        if (!bad) rail_changed();
+    }
+    free(pts); free(nrm);
+    return bad;
+}
+
+/* the whole rail up or down */
+static void rail_raise(int r, float by)
+{
+    int n = G.s.rn[r], i;
+    float *pts = (float *)malloc(sizeof(float) * 3 * (size_t)n), *nrm = (float *)malloc(sizeof(float) * 3 * (size_t)n);
+    if (pts && nrm) {
+        memcpy(pts, G.s.rp + (size_t)G.s.rs[r] * 3, sizeof(float) * 3 * (size_t)n);
+        memcpy(nrm, G.s.rnrm + (size_t)G.s.rs[r] * 3, sizeof(float) * 3 * (size_t)n);
+        for (i = 0; i < n; i++) pts[i * 3 + 1] += by;
+        if (!jst_rail_set(&G.s, r, pts, nrm, n, 0)) rail_changed();
+    }
+    free(pts); free(nrm);
+}
+
+/* a point put in beside the picked one: halfway to the next on that side, or past the rail's end */
+static void rail_add_point(int after)
+{
+    const float *q = G.s.rp + (size_t)G.s.rs[G.rsel] * 3;
+    int i = G.rpt, n = G.s.rn[G.rsel], k, o = after ? i + 1 : i - 1;
+    float p[3];
+    if (i < 0) return;
+    for (k = 0; k < 3; k++)
+        p[k] = o >= 0 && o < n ? (q[i * 3 + k] + q[o * 3 + k]) * 0.5f : 2 * q[i * 3 + k] - q[(after ? i - 1 : i + 1) * 3 + k];
+    ed_snap();
+    if (!rail_edit(G.rsel, RE_INSERT, after ? i + 1 : i, p, 0) && after) G.rpt = i + 1;
+}
+
+static void rail_delete(void)
+{
+    ed_snap();
+    G.s.rstate[G.rsel] |= JST_RAIL_DELETED | JST_RAIL_EDITED;
+    rail_check();
+    rail_changed();
+}
+static void rail_delete_point(void)
+{
+    if (G.rpt < 0 || G.s.rn[G.rsel] <= 2) return;
+    ed_snap();
+    rail_edit(G.rsel, RE_REMOVE, G.rpt, NULL, 0);
+    G.rpt = -1;
+}
+
+/* the rail seen nearest the mouse (mx, my in the view's pixels), within 6 of them; -1 none */
+static int rail_at(float mx, float my)
+{
+    int cx, cy, x, y, rad, best = -1, bd;
+    if (!G.rb || !G.rail || G.rw < 1) return -1;
+    cx = (int)(mx * (float)G.rw / (float)G.tw); cy = (int)(my * (float)G.rh / (float)G.th);
+    rad = 6 * G.rw / G.tw;
+    bd = rad * rad + 1;
+    for (y = cy - rad; y <= cy + rad; y++)
+        for (x = cx - rad; x <= cx + rad; x++) {
+            int d = (x - cx) * (x - cx) + (y - cy) * (y - cy), v;
+            if (x < 0 || y < 0 || x >= G.rw || y >= G.rh || d >= bd) continue;
+            v = G.rb[(size_t)y * G.rw + x];
+            if (v && v <= G.s.nrail) { bd = d; best = v - 1; }
+        }
+    return best;
+}
+
+/* the picked rail's point under the mouse, within 9 pixels; -1 none */
+static int rail_point_at(float mx, float my)
+{
+    int i, best = -1;
+    float bd = 81, x, y;
+    if (G.rsel < 0) return -1;
+    for (i = 0; i < G.s.rn[G.rsel]; i++)
+        if (!ed_screen(G.s.rp + (size_t)(G.s.rs[G.rsel] + i) * 3, &x, &y)) {
+            float d = (x - mx) * (x - mx) + (y - my) * (y - my);
+            if (d < bd) { bd = d; best = i; }
+        }
+    return best;
 }
 
 static void cur_head(int ci, float h[22]);
@@ -1740,7 +1927,7 @@ static void obj_ungrab(void)                    /* cancelled: back where it was 
 {
     if (!G.grab) return;
     obj_set(G.grab_pos, G.grab_yaw);
-    if (G.nundo) { G.nundo--; free(G.undo[G.nundo].r); free(G.undo[G.nundo].rm); free(G.undo[G.nundo].pc); free(G.undo[G.nundo].prm); }
+    if (G.nundo) undo_free(&G.undo[--G.nundo]);
     G.grab = 0;
 }
 
@@ -1797,29 +1984,24 @@ static int root_cm(int ci)                      /* the collision model as read a
 }
 static int root_rail(int r)
 {
-    while (r >= G.nrail0 && G.s.rsrc && G.s.rsrc[r] >= 0) r = G.s.rsrc[r];
+    while (r >= G.srail0 && G.s.rsrc && G.s.rsrc[r] >= 0) r = G.s.rsrc[r];
     return r;
-}
-/* m29k: a rail's flags (the word after its points: what kind of rail it is) */
-static uint32_t rail_flags(int r)
-{
-    if (r < 0 || r >= G.s.nrail) return 0;
-    if (rail_drawn(r)) return G.dflag ? G.dflag[r] : 0;
-    return G.s.rflag ? G.s.rflag[r] : 0;  /* m29m: as read, so every stage has them (not only the editable ones) */
 }
 /* m32: how many rails have each part: the materials (other: any after the three), 500 points, half-pipe edge */
 enum { RC_OTHER = 3, RC_500, RC_PIPE, RC_N };
-static void rails_count(int n[RC_N])
+static int rails_count(int n[RC_N])         /* all of them: returned */
 {
-    int r;
+    int r, all = 0;
     memset(n, 0, sizeof(int) * RC_N);
     for (r = 0; r < G.s.nrail; r++) {
         uint32_t v = rail_flags(r);
-        if (G.s.rn[r] < 2) continue;
+        if (G.s.rn[r] < 2 || jst_rail_gone(&G.s, r)) continue;
         n[v >> 16 < 3 ? v >> 16 : RC_OTHER]++;
         if (v & RAIL_500) n[RC_500]++;
         if (v & RAIL_PIPE) n[RC_PIPE]++;
+        all++;
     }
+    return all;
 }
 /* a copy's vertex: the vertex as read it comes from */
 static int root_vert(int v)
@@ -1841,25 +2023,23 @@ static int root_piece(int k)
 /* the picked pieces copied, with their collision and rails, beside them */
 static void obj_copy_pieces(void)
 {
-    int first, n0, ncm_before, nr_before, j, k;
+    int first, n0, ncm_before, j, k;
     float lo[3], hi[3], p[3], y;
     if (obj_ok() != 2) return;
     ed_snap();
     pset_claim();                               /* m29i: what goes with them is copied with them */
-    n0 = G.s.npiece; ncm_before = G.s.ncmodel; nr_before = G.s.nrail;
+    n0 = G.s.npiece; ncm_before = G.s.ncmodel;
     first = jst_piece_copy(&G.s, G.pset, G.npset);
     if (first < 0) return;
     {                                           /* the viewer's buffers grow with it */
         float *vv = (float *)realloc(G.vv, sizeof(float) * 3 * (size_t)(G.s.nv + 1));
         uint8_t *in = (uint8_t *)realloc(G.inset, (size_t)G.s.npiece + 1);
         float *py = (float *)realloc(G.pyaw_saved, sizeof(float) * (size_t)(G.s.npiece + 1));
-        int *rf = (int *)realloc(G.rfile, sizeof(int) * (size_t)(G.s.nrail + 1));
         int cg = cm_view_grow(ncm_before);
         if (vv) G.vv = vv;
         if (in) { G.inset = in; memset(G.inset + n0, 0, (size_t)(G.s.npiece - n0) + 1); }
         if (py) { G.pyaw_saved = py; for (k = n0; k < G.s.npiece; k++) G.pyaw_saved[k] = 0; }
-        if (rf) { G.rfile = rf; for (k = 0; k < G.s.nrail; k++) if (k >= nr_before || k < G.nrail0) G.rfile[k] = -1; }
-        if (!vv || cg || !in || !py || !rf) return;
+        if (!vv || cg || !in || !py) return;
     }
     pset_clear();
     for (k = first; k < G.s.npiece; k++) pset_add(k);
@@ -1868,6 +2048,12 @@ static void obj_copy_pieces(void)
     p[0] += (hi[0] - lo[0]) + 2.0f;             /* beside the first */
     obj_set(p, y);
     G.dirty = 1;
+}
+
+/* m34: a rail not as it was read: made here, edited, or its piece moved */
+static int rail_touched(int r)
+{
+    return r >= G.srail0 || (G.s.rstate && G.s.rstate[r]) || (G.s.rpiece && G.s.rpiece[r] >= 0 && G.s.pieces[G.s.rpiece[r]].touched);
 }
 
 /* the pieces' edits into the .dat files (vertex positions, normals, the
@@ -1881,7 +2067,7 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
     int dirtyf[64] = { 0 };
     *files = 0; *pieces_n = 0;
     for (k = 0; k < G.s.npiece; k++) if (G.s.pieces[k].touched) { any = 1; (*pieces_n)++; }
-    for (k = G.nrail0; k < G.s.nrail; k++) if (rail_drawn(k)) any = 1;   /* m29j: rails drawn (or taken back) */
+    for (k = 0; k < G.s.nrail; k++) if (rail_drawn(k) || (G.s.rstate && G.s.rstate[k])) any = 1;   /* m29j: rails drawn; m34: or edited */
     if (!any) return 0;
     for (m = 0; m < G.s.nmodel; m++) {
         const JSModel *md = &G.s.models[m];
@@ -1979,7 +2165,7 @@ static int pieces_save(int *files, int *pieces_n, char *msg, size_t msgn)
     }
     /* the collision moved with them, made again from the models as read each time (m29g: copies
      * added to their source's area); a moved one's triangles get their corner notes again (m29d) */
-    if (G.cm0 && G.vset0 && G.cafirst0 && G.tset0) {
+    if (*pieces_n && G.cm0 && G.vset0 && G.cafirst0 && G.tset0) {
         int empty = -1, i, a, nn = 0, cap = G.s.ncmodel + 16;
         float (*cur)[22] = (float (*)[22])malloc(sizeof(float) * 22 * (size_t)(G.s.ncmodel + 1));
         int *ctset = (int *)malloc(sizeof(int) * (size_t)(G.s.ncmodel + 1)), *keep = (int *)calloc((size_t)G.s.ncmodel + 1, sizeof(int));
@@ -2100,42 +2286,40 @@ rails:
     /* the rails moved with them; a removed piece's rails taken out of the lists that find them */
     if (G.rmap && G.list0) {
         int r, i, j, q;
+        int *rfile = (int *)malloc(sizeof(int) * (size_t)(G.s.nrail + 1));   /* each rail's number in G.ed (-1) */
+        if (!rfile) goto fail;
+        for (r = 0; r < G.s.nrail; r++) rfile[r] = r < G.srail0 ? G.rmap[r] : -1;
         for (r = G.nrail0; r < G.ed.nrail; r++) free(G.ed.rail[r].pts.p);   /* m29g: copies made again below */
         if (G.ed.nrail > G.nrail0) G.ed.nrail = G.nrail0;
-        for (r = G.nrail0; r < G.s.nrail; r++) {        /* m29g: copied rails, after the rails as read */
-            int pk = G.s.rpiece ? G.s.rpiece[r] : -1, ro = root_rail(r), ri = ro < G.nrail0 ? G.rmap[ro] : -1;
+        for (r = G.srail0; r < G.s.nrail; r++) {        /* m29g: copied and drawn rails, after the rails as read */
             JRail *nr;
-            if (G.rfile) G.rfile[r] = -1;
-            if (rail_drawn(r)) { if (G.s.rn[r] < 2) continue; }   /* m29j: drawn here: flags 0, the box below */
-            else if (pk < 0 || G.s.pieces[pk].removed || ri < 0) continue;
+            if (jst_rail_gone(&G.s, r) || (!rail_drawn(r) && rfile[root_rail(r)] < 0)) continue;
             nr = (JRail *)realloc(G.ed.rail, sizeof(JRail) * (size_t)(G.ed.nrail + 1));
             if (!nr) break;
             G.ed.rail = nr;
-            nr = &G.ed.rail[G.ed.nrail];
-            if (rail_drawn(r)) {                    /* m29k: its type as chosen */
-                uint32_t fl = G.dflag ? G.dflag[r] : 0;
-                memset(nr->rest, 0, 28);
-                nr->rest[0] = (uint8_t)fl; nr->rest[1] = (uint8_t)(fl >> 8); nr->rest[2] = (uint8_t)(fl >> 16); nr->rest[3] = (uint8_t)(fl >> 24);
-            }
-            else memcpy(nr->rest, G.ed.rail[ri].rest, 28);
-            nr->pts.n = (size_t)G.s.rn[r] * 24;
-            nr->pts.p = (uint8_t *)malloc(nr->pts.n + 1);
-            if (!nr->pts.p) break;
-            if (G.rfile) G.rfile[r] = G.ed.nrail;
-            G.ed.nrail++;
+            memset(&nr[G.ed.nrail], 0, sizeof *nr);
+            rfile[r] = G.ed.nrail++;
         }
-        for (r = 0; r < G.s.nrail; r++) {
-            int pk = G.s.rpiece ? G.s.rpiece[r] : -1, ri = r < G.nrail0 ? G.rmap[r] : (G.rfile ? G.rfile[r] : -1);
+        for (r = 0; r < G.s.nrail; r++) {        /* the changed ones: points, flags, box */
+            const float *pp = G.s.rp + (size_t)G.s.rs[r] * 3, *nn = G.s.rnrm + (size_t)G.s.rs[r] * 3;
             float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
-            if (ri < 0 || (!rail_drawn(r) && (pk < 0 || !G.s.pieces[pk].touched))) continue;
-            for (i = 0; i < G.s.rn[r] && (size_t)(i + 1) * 24 <= G.ed.rail[ri].pts.n; i++) {
-                const float *pp = G.s.rp + (size_t)(G.s.rs[r] + i) * 3, *nn = G.s.rnrm + (size_t)(G.s.rs[r] + i) * 3;
-                memcpy(G.ed.rail[ri].pts.p + (size_t)i * 24, pp, 12);
-                memcpy(G.ed.rail[ri].pts.p + (size_t)i * 24 + 12, nn, 12);
+            uint32_t fl = rail_flags(r);
+            JRail *jr;
+            if (rfile[r] < 0 || !rail_touched(r)) continue;
+            jr = &G.ed.rail[rfile[r]];
+            if (!jr->pts.p || jr->pts.n != (size_t)G.s.rn[r] * 24) {
+                uint8_t *np = (uint8_t *)realloc(jr->pts.p, (size_t)G.s.rn[r] * 24);
+                if (!np) { free(rfile); goto fail; }
+                jr->pts.p = np; jr->pts.n = (size_t)G.s.rn[r] * 24;
+            }
+            for (i = 0; i < G.s.rn[r]; i++, pp += 3, nn += 3) {
+                memcpy(jr->pts.p + (size_t)i * 24, pp, 12);
+                memcpy(jr->pts.p + (size_t)i * 24 + 12, nn, 12);
                 for (q = 0; q < 3; q++) { if (pp[q] < lo[q]) lo[q] = pp[q]; if (pp[q] > hi[q]) hi[q] = pp[q]; }
             }
-            memcpy(G.ed.rail[ri].rest + 4, lo, 12);   /* its box, after its flags */
-            memcpy(G.ed.rail[ri].rest + 16, hi, 12);
+            for (i = 0; i < 4; i++) jr->rest[i] = (uint8_t)(fl >> (8 * i));
+            memcpy(jr->rest + 4, lo, 12);           /* its box, after its flags */
+            memcpy(jr->rest + 16, hi, 12);
         }
         /* m29b: the 1024 slots are a grid of 128-unit squares (x, z; wrapping every 32): a rail is
          * listed in every square its box (a unit wider) covers, which is how the game finds what to
@@ -2146,12 +2330,8 @@ rails:
             int **nl = (int **)calloc(1025, sizeof(int *)), *nn = (int *)calloc(1025, sizeof(int)), nlists = 0, sl;
             int *cap = (int *)calloc(1025, sizeof(int)), *tmp = (int *)malloc(sizeof(int) * (size_t)(G.ed.nrail + 1));
             if (chg && nl && nn && cap && tmp) {
-                for (r = 0; r < G.s.nrail; r++) {
-                    int pk = G.s.rpiece ? G.s.rpiece[r] : -1, ri = r < G.nrail0 ? G.rmap[r] : (G.rfile ? G.rfile[r] : -1);
-                    if (ri >= 0 && rail_drawn(r)) { chg[ri] = 1; continue; }   /* m29j */
-                    if (pk < 0 || ri < 0 || !G.s.pieces[pk].touched) continue;
-                    chg[ri] = G.s.pieces[pk].removed ? 2 : 1;
-                }
+                for (r = 0; r < G.s.nrail; r++)
+                    if (rfile[r] >= 0 && rail_touched(r)) chg[rfile[r]] = jst_rail_gone(&G.s, r) ? 2 : 1;
                 for (sl = 0; sl < 1024; sl++) {
                     int n = 0, l0 = G.slot0[sl], cx = sl & 31, cz = sl >> 5, a2, b2;
                     if (l0 >= 0) for (j = 0; j < G.nlist0[l0]; j++) if (!chg[G.list0[l0][j]]) tmp[n++] = G.list0[l0][j];
@@ -2191,6 +2371,7 @@ rails:
             }
             free(chg); free(nl); free(nn); free(cap); free(tmp);
         }
+        free(rfile);
     }
     /* m29g: copies of map pieces: for each stage model they come from, one new stage model (a block
      * at the end of the .dat holding the stage's last model, the next model number, placed in its
@@ -2489,6 +2670,17 @@ static int ed_save(char *msg, size_t msgn)
     else
         snprintf(msg, msgn, "%s saved: %d prop%s moved, %d deleted, %d copied (the original in mod_backups).",
                  G.s.binfile, moved, moved == 1 ? "" : "s", removed, added);
+    {                                           /* m34: the rails, since the stage was opened */
+        int made = 0, edited = 0, gone = 0;
+        size_t l = strlen(msg);
+        for (k = 0; k < G.s.nrail; k++) {
+            int st = G.s.rstate ? G.s.rstate[k] : 0, dr = rail_drawn(k);
+            if (st & JST_RAIL_DELETED) gone += k < G.srail0;
+            else if (dr) made++;
+            else if (st) edited++;
+        }
+        if (made + edited + gone && l < msgn) snprintf(msg + l, msgn - l, " Rails: %d drawn, %d edited, %d deleted.", made, edited, gone);
+    }
     G.dirty = 0;
     return 0;
 }
@@ -2499,7 +2691,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
     char buf[512], *tok, *save = NULL;
     snprintf(buf, sizeof buf, "%s", script);
     for (tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
-        int k = -1;
+        int k = -1, j;
         float a = 0, b2 = 0, c = 0;
         while (*tok == ' ') tok++;
         if (sscanf(tok, "move %d %f %f %f", &k, &a, &b2, &c) == 4 && k >= 0 && k < G.s.nprop) {
@@ -2591,9 +2783,27 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             G.dn = 0;
             while (G.dn < 512 && sscanf(q3, "%f %f %f%n", &pp[0], &pp[1], &pp[2], &nch) == 3) { memcpy(G.dpts[G.dn++], pp, 12); q3 += nch; }
             draw_finish();
-            printf("rails: %d (%d drawn)\n", G.s.nrail, G.ndrawn);
+            printf("rails: %d\n", G.s.nrail);
         }
-        else if (!strncmp(tok, "rtake", 5)) draw_take_back();
+        /* (tests) m34: pick a rail (and point), edit it */
+        else if (sscanf(tok, "rpick %d %d", &k, &j) == 2) { rail_pick(k); if (G.rsel >= 0 && j < G.s.rn[k]) G.rpt = j; printf("picked rail %d point %d\n", G.rsel, G.rpt); }
+        else if (sscanf(tok, "rmove %f %f %f", &a, &b2, &c) == 3 && G.rpt >= 0) {
+            float p[3];
+            memcpy(p, G.s.rp + (size_t)(G.s.rs[G.rsel] + G.rpt) * 3, 12);
+            p[0] += a; p[1] += b2; p[2] += c;
+            ed_snap(); rail_edit(G.rsel, RE_MOVE, G.rpt, p, 0);
+        }
+        else if (sscanf(tok, "radd %d", &k) == 1 && G.rpt >= 0) rail_add_point(k);
+        else if (sscanf(tok, "rset %x", (unsigned *)&k) == 1 && G.rsel >= 0) { ed_snap(); G.s.rflag[G.rsel] = (uint32_t)k; G.s.rstate[G.rsel] |= JST_RAIL_EDITED; rail_changed(); }
+        else if (sscanf(tok, "rraise %f", &a) == 1 && G.rsel >= 0) { ed_snap(); rail_raise(G.rsel, a); }
+        else if (!strncmp(tok, "rdelp", 5)) rail_delete_point();
+        else if (!strncmp(tok, "rdel", 4) && G.rsel >= 0) rail_delete();
+        else if (sscanf(tok, "rshow %d", &k) == 1 && k >= 0 && k < G.s.nrail) {
+            char rt[96];
+            printf("rail %d%s (%s), piece %d:", k, jst_rail_gone(&G.s, k) ? " GONE" : "", rail_text(rail_flags(k), rt, sizeof rt), G.s.rpiece[k]);
+            for (j = 0; j < G.s.rn[k]; j++) { const float *q9 = G.s.rp + (size_t)(G.s.rs[k] + j) * 3, *n9 = G.s.rnrm + (size_t)(G.s.rs[k] + j) * 3; printf(" (%.1f %.1f %.1f / %.2f %.2f %.2f)", q9[0], q9[1], q9[2], n9[0], n9[1], n9[2]); }
+            printf("\n");
+        }
         else if (!strncmp(tok, "help", 4)) G.help = 1;                 /* (tests) m29t */
         else if (!strncmp(tok, "drawon", 6)) { G.draw = 1; G.dn = 2; }
         else if (!strncmp(tok, "paths", 5)) {     /* (tests) m29o: car routes and missions on this stage */
@@ -2717,7 +2927,10 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
 static void hover_text(char *out, size_t n)
 {
     uint32_t id = G.hover, l = id >> 28, i = id & 0x0FFFFFFFu;
-    if (l == ID_COLL && (int)i < G.s.nct) {
+    if (G.hrail >= 0) {                         /* m34 */
+        char rt[96];
+        snprintf(out, n, "Grind rail: %s (%d points long)", rail_text(rail_flags(G.hrail), rt, sizeof rt), G.s.rn[G.hrail]);
+    } else if (l == ID_COLL && (int)i < G.s.nct) {
         int s = jst_surf_index(G.s.csurf[i]);
         snprintf(out, n, "Collision: %s (flags %u)", jst_surf[s].name, G.s.csurf[i]);
     } else if ((l == ID_STAGE || l == ID_SEE || l == ID_PROP) && (int)i < G.s.nt) {
@@ -2755,6 +2968,62 @@ static int btn_on(struct nk_context *ctx, const char *label, int on)
     return r;
 }
 
+/* m32: what a rail is, a part at a time: its flags as chosen (only the part changed is touched) */
+static uint32_t rail_options(struct nk_context *ctx, float row, uint32_t v)
+{
+    static const char *mats[4] = { "Metal", "Concrete", "Cable", "Other" }, *pts[2] = { "10 points", "500 points" };
+    const int mat = v >> 16 < 3 ? (int)(v >> 16) : 3, p500 = !!(v & RAIL_500);
+    int m, p, pipe = !!(v & RAIL_PIPE), side = !!(v & RAIL_SIDE);
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    m = nk_combo(ctx, mats, mat == 3 ? 4 : 3, mat, (int)row - 6, nk_vec2(150, 160));
+    p = nk_combo(ctx, pts, 2, p500, (int)row - 6, nk_vec2(150, 120));
+    if (m != mat && m < 3) v = (v & 0xFFFFu) | (uint32_t)m << 16;
+    if (p != p500) v ^= RAIL_500;
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    if (check(ctx, "Half-pipe edge", &pipe)) v = pipe ? v | RAIL_PIPE : v & ~(RAIL_PIPE | RAIL_SIDE);
+    if (pipe && check(ctx, "    Pipe on the other side", &side)) v ^= RAIL_SIDE;
+    return v;
+}
+
+/* m34: the picked rail: what it is, its point, deleting */
+static void rail_panel(struct nk_context *ctx, float row)
+{
+    static Uint64 typed;                        /* the last change of a number: a run of them is one undo */
+    const int r = G.rsel;
+    uint32_t v;
+    int k;
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    nk_labelf(ctx, NK_TEXT_LEFT, "Grind rail, %d points long", G.s.rn[r]);
+    v = rail_options(ctx, row, rail_flags(r));
+    if (v != rail_flags(r)) { ed_snap(); G.s.rflag[r] = v; G.s.rstate[r] |= JST_RAIL_EDITED; rail_changed(); }
+    if (G.rpt >= 0) {
+        static const char *nm[3] = { "#X:", "#Y:", "#Z:" };
+        float p[3], p0[3];
+        memcpy(p, G.s.rp + (size_t)(G.s.rs[r] + G.rpt) * 3, 12);
+        memcpy(p0, p, 12);
+        nk_layout_row_dynamic(ctx, row - 8, 1);
+        nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(255, 170, 60), "Its point %d of %d", G.rpt + 1, G.s.rn[r]);
+        nk_layout_row_dynamic(ctx, row - 6, 2);
+        for (k = 0; k < 3; k++) nk_property_float(ctx, nm[k], -100000.0f, &p[k], 100000.0f, 1.0f, 0.5f);
+        if (memcmp(p, p0, 12)) {
+            if (!G.nundo || SDL_GetTicks64() - typed > 700) ed_snap();
+            typed = SDL_GetTicks64();
+            rail_edit(r, RE_MOVE, G.rpt, p, 0);
+        }
+        nk_layout_row_dynamic(ctx, row - 4, 2);
+        if (nk_button_label(ctx, "+ Point before")) rail_add_point(0);
+        if (nk_button_label(ctx, "+ Point after")) rail_add_point(1);
+        if (nk_button_label(ctx, G.s.rn[r] > 2 ? "Delete (Del)" : "(needs 2 points)")) rail_delete_point();
+        if (nk_button_label(ctx, "Whole rail (Esc)")) { G.rpt = -1; G.need = 1; }
+    } else {
+        nk_layout_row_dynamic(ctx, row - 10, 1);
+        nk_label_colored(ctx, "Drag its points to move them", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
+        nk_layout_row_dynamic(ctx, row - 4, 2);
+        if (nk_button_label(ctx, "Delete rail (Del)")) rail_delete();
+        if (nk_button_label(ctx, "Deselect (Esc)")) rail_pick(-1);
+    }
+}
+
 /* m29t: every key and mouse move of the stage view, in one window */
 static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt, float row)
 {
@@ -2767,7 +3036,7 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "Q / E", "Down / up" },
         { "Shift (held)", "Move faster" },
         { "#Picking", "" },
-        { "Click", "Pick a prop or a map piece" },
+        { "Click", "Pick a prop, a rail or a map piece" },
         { "Shift+click", "Add or take away a map piece" },
         { "T", "Add the pieces it touches" },
         { "I", "Add the pieces inside it" },
@@ -2786,6 +3055,13 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "Backspace", "Take back a point" },
         { "Enter", "Finish this rail, start another" },
         { "Esc", "Finish and stop drawing" },
+        { "#A picked rail", "" },
+        { "Click", "Pick a rail, or one of its points" },
+        { "Drag a point", "Move it over surfaces (snaps as drawing does)" },
+        { "Shift+drag", "Move it level, at its height" },
+        { "Right click", "Put it back (while dragging)" },
+        { "Page Up / Down", "Raise / lower the point or rail 1 (Shift: 10)" },
+        { "Delete", "Delete the point, or the rail" },
         { "#Stage", "" },
         { "Ctrl+Z", "Undo" },
         { "Ctrl+S", "Save the stage" },
@@ -2835,9 +3111,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
              char *msg, size_t msgn, const char *export_dir, void (*more)(struct nk_context *ctx, float row))
 {
     const float cw = 320;
-    int back = 0, k;
+    int back = 0, k, nrails, nparts[RC_N];
     char t[256];
     if (!G.open) return 1;
+    nrails = rails_count(nparts);
     /* m29t: the panel tidied (too many things, unclear buttons): a top bar, the tools, what's
      * picked, undo and save, then folding sections (View, Traffic & missions, Camera, Files); the how-to
      * lines went to a shortcuts window (F1) */
@@ -2855,42 +3132,27 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         }
         nk_labelf(ctx, NK_TEXT_LEFT, "  %s%s", G.s.name, G.dirty ? "  (unsaved)" : "");
         nk_layout_row_dynamic(ctx, row - 10, 1);
-        nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%d models, %d props, %d rails", G.s.nmodels, G.s.nprops, G.s.nrail);
+        nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%d models, %d props, %d rails", G.s.nmodels, G.s.nprops, nrails);
         if (!G.s.has_bin) nk_label_colored(ctx, "No .bin: no collision, rails, props", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
 
         /* the tools */
         if (G.s.has_bin && G.ed_ok) {
             nk_layout_row_dynamic(ctx, row, 2);
             if (btn_on(ctx, "Select", !G.draw) && G.draw) { draw_finish(); G.draw = 0; G.need = 1; }
-            if (btn_on(ctx, "Draw rail (R)", G.draw) && !G.draw) { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); G.grab = 0; G.need = 1; }
+            if (btn_on(ctx, "Draw rail (R)", G.draw) && !G.draw) { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; G.need = 1; }
         } else {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, G.s.has_bin ? "Viewing only: this stage can't be edited" : "Viewing only", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
         }
         if (G.draw) {                                   /* m29j: the rail tool's options */
-            static const char *const mats[3] = { "Metal", "Concrete", "Cable" }, *const pts[2] = { "10 points", "500 points" };
-            const uint32_t was = G.drawflag;
-            int mat = G.drawflag >> 16 < 3 ? (int)(G.drawflag >> 16) : 0, p500 = !!(G.drawflag & RAIL_500), pipe = !!(G.drawflag & RAIL_PIPE), side = !!(G.drawflag & RAIL_SIDE);
             nk_layout_row_dynamic(ctx, row - 8, 1);
             nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(90, 255, 120), "This rail: %d point%s (click surfaces)", G.dn, G.dn == 1 ? "" : "s");
-            /* m32: what it is, a part at a time */
-            nk_layout_row_dynamic(ctx, row - 4, 2);
-            mat = nk_combo(ctx, (const char **)mats, 3, mat, (int)row - 6, nk_vec2(150, 160));
-            p500 = nk_combo(ctx, (const char **)pts, 2, p500, (int)row - 6, nk_vec2(150, 120));
-            nk_layout_row_dynamic(ctx, row - 6, 1);
-            check(ctx, "Half-pipe edge", &pipe);
-            if (pipe) check(ctx, "    Pipe on the other side", &side);
-            G.drawflag = (uint32_t)mat << 16 | (p500 ? RAIL_500 : 0) | (pipe ? RAIL_PIPE : 0) | (pipe && side ? RAIL_SIDE : 0);
-            if (G.drawflag != was) G.need = 1;
+            G.drawflag = rail_options(ctx, row, G.drawflag);
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (nk_button_label(ctx, "Back a point")) { if (G.dn > 0) G.dn--; }
             if (nk_button_label(ctx, "Finish rail")) draw_finish();
         }
-        if (G.ndrawn > 0) {
-            nk_layout_row_dynamic(ctx, row - 4, 1);
-            snprintf(t, sizeof t, "Remove the last drawn rail (%d drawn)", G.ndrawn);
-            if (nk_button_label(ctx, t)) draw_take_back();
-        }
+        if (rail_editable(G.rsel) && !G.draw) rail_panel(ctx, row);   /* m34 */
 
         /* what's picked */
         if (obj_ok() && !G.draw) {
@@ -2931,9 +3193,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
             if (nk_button_label(ctx, "Delete (Del)")) obj_delete();
             if (nk_button_label(ctx, "Deselect (Esc)")) obj_unpick();
-        } else if (!G.draw && G.s.has_bin && G.ed_ok) {
+        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0) {
             nk_layout_row_dynamic(ctx, row - 10, 1);
-            nk_label_colored(ctx, "Click a prop or a piece of the map", NK_TEXT_LEFT, dim);
+            nk_label_colored(ctx, "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
         }
 
         /* undo and save */
@@ -2954,14 +3216,13 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 check(ctx, "Shadow mesh", &G.shadow);
             }
             nk_layout_row_dynamic(ctx, row - 6, 1);
-            snprintf(t, sizeof t, "Grind rails (%d)", G.s.nrail);
+            snprintf(t, sizeof t, "Grind rails (%d)", nrails);
             check(ctx, t, &G.rail);
             if (G.rail && G.s.nrail > 0) {               /* m29k, m32: by what they are */
                 check(ctx, "    Show what each rail is", &G.rbytype);
                 if (G.rbytype) {
                     static const char *const nm[RC_N] = { "Metal", "Concrete", "Cable", "Other", "500 points", "Half-pipe edge" };
-                    int n[RC_N];
-                    rails_count(n);
+                    const int *n = nparts;
                     for (k = 0; k < RC_N; k++) {
                         struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
                         struct nk_rect b;
@@ -3122,7 +3383,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             if (bw != G.tw || bh != G.th || !G.rt) {
                 if (G.rt) SDL_DestroyTexture(G.rt);
                 G.rt = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, bw, bh);
-                free(G.fb); free(G.zb); free(G.idb); free(G.sb);
+                free(G.fb); free(G.zb); free(G.idb); free(G.sb); free(G.rb);
+                G.rb = (uint16_t *)calloc((size_t)bw * bh, sizeof(uint16_t));
                 G.fb = (uint8_t *)malloc((size_t)bw * bh * 4);
                 G.zb = (float *)malloc(sizeof(float) * (size_t)bw * bh);
                 G.idb = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)bw * bh);
@@ -3131,7 +3393,26 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 G.need = 1;
             }
             basis(f, r, u);
-            if (!G.grab && lfree && nk_input_has_mouse_click_down_in_rect(in, NK_BUTTON_LEFT, b, nk_true) && (in->mouse.delta.x || in->mouse.delta.y)) {
+            /* m34: the picked rail's points dragged (before the look, so the view stays) */
+            if (hover && lfree && G.rail && !G.draw && !G.grab && rail_editable(G.rsel) && nk_input_is_mouse_pressed(in, NK_BUTTON_LEFT)) {
+                int pt = rail_point_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
+                if (pt >= 0) { G.rpt = pt; G.rdrag = 1; G.px0 = in->mouse.pos.x; G.py0 = in->mouse.pos.y; G.need = 1; }
+            }
+            if (G.rdrag && G.rsel >= 0 && G.rpt >= 0) {
+                const Uint8 *ks = SDL_GetKeyboardState(NULL);
+                float mx = in->mouse.pos.x - b.x, my = in->mouse.pos.y - b.y, to[3];
+                const float *at = G.s.rp + (size_t)(G.s.rs[G.rsel] + G.rpt) * 3;
+                int first = 0, sn;
+                if (G.rdrag == 1 && (fabsf(in->mouse.pos.x - G.px0) > 3 || fabsf(in->mouse.pos.y - G.py0) > 3)) { ed_snap(); G.rdrag = 2; first = 1; }
+                if (G.rdrag == 2) {
+                    int none = ks[SDL_SCANCODE_LSHIFT] || ks[SDL_SCANCODE_RSHIFT] ? ed_ray_y(mx, my, at[1], to) : !hover || draw_hit(mx, my, to, &sn);
+                    if (first) rail_edit(G.rsel, RE_MOVE, G.rpt, none ? at : to, 0);   /* new points: the old ones stay for undo */
+                    else if (!none && memcmp(to, at, 12)) rail_edit(G.rsel, RE_MOVE, G.rpt, to, 1);
+                    if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) { ed_undo(); G.press = 0; }
+                }
+                if (!in->mouse.buttons[NK_BUTTON_LEFT].down) G.rdrag = 0;
+            }
+            if (!G.grab && !G.rdrag && lfree && nk_input_has_mouse_click_down_in_rect(in, NK_BUTTON_LEFT, b, nk_true) && (in->mouse.delta.x || in->mouse.delta.y)) {
                 G.yaw += in->mouse.delta.x * 0.005f;
                 G.pitch -= in->mouse.delta.y * 0.005f;
                 if (G.pitch > 1.56f) G.pitch = 1.56f;
@@ -3176,18 +3457,31 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (ctrl && KEYHIT(SDL_SCANCODE_S) && G.dirty && G.ed_ok) ed_save(msg, msgn);
                 if (!ctrl && KEYHIT(SDL_SCANCODE_R) && G.ed_ok && G.s.has_bin) {   /* m29j: the grind tool on, or off (the rail so far kept) */
                     if (G.draw) { draw_finish(); G.draw = 0; }
-                    else { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); G.grab = 0; }
+                    else { G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; }
                     G.need = 1;
                 }
                 if (G.draw) {
                     if (KEYHIT(SDL_SCANCODE_BACKSPACE) && G.dn > 0) G.dn--;
-                    if (ctrl && KEYHIT(SDL_SCANCODE_Z)) { if (G.dn > 0) G.dn--; else draw_take_back(); }
+                    if (ctrl && KEYHIT(SDL_SCANCODE_Z)) { if (G.dn > 0) G.dn--; else ed_undo(); }
                     if (KEYHIT(SDL_SCANCODE_RETURN)) draw_finish();   /* this rail done, the tool still on */
                     if (KEYHIT(SDL_SCANCODE_ESCAPE)) { draw_finish(); G.draw = 0; }
                 }
                 else {
                 if (ctrl && KEYHIT(SDL_SCANCODE_Z)) ed_undo();
                 if (ctrl && KEYHIT(SDL_SCANCODE_D)) { if (obj_ok() == 1) ed_copy(G.sel); else if (obj_ok() == 2) obj_copy_pieces(); }
+                if (rail_editable(G.rsel) && !G.rdrag) {   /* m34 */
+                    float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
+                    if (up != 0) {
+                        ed_snap();
+                        if (G.rpt >= 0) {
+                            float p2[3];
+                            memcpy(p2, G.s.rp + (size_t)(G.s.rs[G.rsel] + G.rpt) * 3, 12);
+                            p2[1] += up;
+                            rail_edit(G.rsel, RE_MOVE, G.rpt, p2, 0);
+                        } else rail_raise(G.rsel, up);
+                    }
+                    if (KEYHIT(SDL_SCANCODE_DELETE)) { if (G.rpt >= 0) rail_delete_point(); else rail_delete(); }
+                }
                 if (sel_ok && !ctrl && KEYHIT(SDL_SCANCODE_G)) obj_grab();
                 if (sel_ok && KEYHIT(SDL_SCANCODE_DELETE)) obj_delete();
                 if (obj_ok() == 2 && !ctrl && KEYHIT(SDL_SCANCODE_I)) obj_add_inside();
@@ -3203,6 +3497,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 }
                 if (KEYHIT(SDL_SCANCODE_ESCAPE)) {
                     if (G.grab) obj_ungrab();
+                    else if (G.rpt >= 0) G.rpt = -1;
+                    else if (G.rsel >= 0) rail_pick(-1);
                     else obj_unpick();
                     G.need = 1;
                 }
@@ -3219,7 +3515,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) { obj_ungrab(); G.need = 1; }
                 }
-                if (nk_input_is_mouse_pressed(in, NK_BUTTON_LEFT)) { G.press = 1; G.pmoved = 0; G.px0 = in->mouse.pos.x; G.py0 = in->mouse.pos.y; }
+                if (nk_input_is_mouse_pressed(in, NK_BUTTON_LEFT) && !G.rdrag) { G.press = 1; G.pmoved = 0; G.px0 = in->mouse.pos.x; G.py0 = in->mouse.pos.y; }
                 if (G.press && (fabsf(in->mouse.pos.x - G.px0) > 4 || fabsf(in->mouse.pos.y - G.py0) > 4)) G.pmoved = 1;
                 if (G.press && nk_input_is_mouse_released(in, NK_BUTTON_LEFT)) {
                     G.press = 0;
@@ -3234,7 +3530,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     else if (!G.pmoved) {             /* a click: the prop or piece under it, or none */
                         uint32_t id = G.hover, l = id >> 28, ti = id & 0x0FFFFFFFu;
-                        int pk = -1;
+                        int pk = -1, rl = shift ? -1 : rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
+                        rail_pick(rl);                  /* m34: a rail before what it lies on */
+                        if (G.rsel >= 0) { G.sel = -1; pset_clear(); }
+                        else {
                         if ((l == ID_STAGE || l == ID_SEE || l == ID_SHADOW) && G.s.tpiece && (int)ti < G.s.nt) pk = G.s.tpiece[ti];
                         else if (l == ID_COLL && G.ctm && G.s.cpiece && (int)ti < G.s.nct && G.ctm[ti] >= 0) pk = G.s.cpiece[G.ctm[ti]];
                         if (shift && pk >= 0) {         /* m29: more pieces, or fewer */
@@ -3246,6 +3545,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                             pset_clear();
                             if (pk >= 0) pset_add(pk);
                             pset_claim();
+                        }
                         }
                         G.need = 1;
                     }
@@ -3271,6 +3571,18 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             if (hover && G.idb && G.rw > 0) {
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
+            }
+            G.hrail = hover && !G.draw && !G.grab && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
+                struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
+                int j, over = hover && !G.rdrag ? rail_point_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+                for (j = 0; j < G.s.rn[G.rsel]; j++) {
+                    float px, py, s = j == G.rpt || j == over ? 5 : 4;
+                    if (ed_screen(G.s.rp + (size_t)(G.s.rs[G.rsel] + j) * 3, &px, &py)) continue;
+                    if (px < 0 || py < 0 || px >= (float)G.tw || py >= (float)G.th) continue;
+                    nk_fill_rect(cv, nk_rect(b.x + px - s - 1, b.y + py - s - 1, 2 * s + 3, 2 * s + 3), 0, nk_rgb(20, 20, 24));
+                    nk_fill_rect(cv, nk_rect(b.x + px - s, b.y + py - s, 2 * s + 1, 2 * s + 1), 0, j == G.rpt ? nk_rgb(255, 150, 30) : nk_rgb(235, 255, 255));
+                }
             }
             if (G.draw) {                         /* m29j: the rail so far, to the point under the mouse */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
