@@ -59,7 +59,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m32"
+#define TOOL_VERSION "m33"
 
 /* ---- the files ---- */
 
@@ -548,7 +548,18 @@ static void load_settings(void)
 /* m11: placed next to the JSRF launcher (its launcher.ini beside us), the
  * launcher's game folder: GAME_DIR= as set in its Play tab, else the
  * jsrf/ (or older game/) folder it keeps the game in. 1 when found */
-static int s_from_launcher;
+/* where the game folder was found by itself (not chosen, so not saved in the ini) */
+enum { FOUND_NOT, FOUND_BESIDE, FOUND_LAUNCHER };
+static int s_found;
+
+/* m33: placed in the game folder itself (Media beside us), that folder. 1 when it is */
+static int beside_game(char *out)
+{
+    char m[LPATH];
+    exe_dir(out);
+    pjoin(m, out, "Media");
+    return is_dir(m);
+}
 
 static int launcher_game(char *out)
 {
@@ -585,7 +596,7 @@ static void save_settings(void)
 {
     char p[LPATH], t[LPATH + 16];
     settings_path(p);
-    if (!s_from_launcher) snprintf(s_ini_game, sizeof s_ini_game, "%s", s_game);
+    if (s_found == FOUND_NOT) snprintf(s_ini_game, sizeof s_ini_game, "%s", s_game);
     snprintf(t, sizeof t, "game=%s\nvolume=%d\n", s_ini_game, s_volume);
     write_file(p, t, strlen(t));
     s_ini_volume = s_volume;
@@ -602,7 +613,7 @@ static void set_game(const char *d)
         parent[s - s_game] = 0;
         snprintf(s_game, sizeof s_game, "%s", parent);
     }
-    s_from_launcher = 0;                        /* chosen here: this one, for now */
+    s_found = FOUND_NOT;                        /* chosen here: this one, for now */
     save_settings();
     start_scan();
 }
@@ -2142,7 +2153,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         nk_layout_row_template_push_static(ctx, 120);
         nk_layout_row_template_end(ctx);
         nk_label(ctx, "Game folder", NK_TEXT_LEFT);
-        if (s_game[0] && s_from_launcher) nk_labelf(ctx, NK_TEXT_LEFT, "%s  (the launcher's)", s_game);
+        if (s_game[0] && s_found == FOUND_LAUNCHER) nk_labelf(ctx, NK_TEXT_LEFT, "%s  (the launcher's)", s_game);
         else nk_label(ctx, s_game[0] ? s_game : "(none: choose the folder with default.xbe and Media)", NK_TEXT_LEFT);
         if (nk_button_label(ctx, "Choose...")) {
             char d[LPATH];
@@ -2605,9 +2616,11 @@ int main(int argc, char **argv)
     }
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
     s_mx = SDL_CreateMutex();
-    if (!s_game[0]) {                           /* m11: the launcher's game folder when it's beside us */
+    if (!s_game[0]) {                           /* m33: the game beside us; m11: else the launcher's when that is */
         char g[LPATH];
-        if (launcher_game(g)) { snprintf(s_game, sizeof s_game, "%s", g); s_from_launcher = 1; }
+        if (beside_game(g)) s_found = FOUND_BESIDE;
+        else if (launcher_game(g)) s_found = FOUND_LAUNCHER;
+        if (s_found != FOUND_NOT) snprintf(s_game, sizeof s_game, "%s", g);
     }
     load_settings();                            /* m29z: the volume too; the game folder when none yet */
     win = SDL_CreateWindow("JSRF Blackbook " TOOL_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,

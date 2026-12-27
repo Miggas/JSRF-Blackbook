@@ -12,7 +12,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 ## Start
 
-1. Start `jsrf_blackbook` and press **Choose...** to pick the game folder: the one with `Media` in it. (In the JSRF recomp's launcher folder, it finds the game by itself.)
+1. Put `jsrf_blackbook` in the game folder, beside `Media`, and start it: it finds the game by itself. (It does in the JSRF recomp's launcher folder too.) Anywhere else, press **Choose...** and pick the game folder.
 2. Pick a tab and a file: Characters, Graffiti, Stages, Objects, Cutscenes, Menus & HUD, Sounds.
 
 A change is saved into the game's file. Before a file's first change, its original is copied to `Blackbook files/mod_backups` in the game folder. **Restore original** puts back one file, **Restore all** every one. Everything the tool makes (backups, edits, exports) is in `Blackbook files`.
