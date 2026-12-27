@@ -796,7 +796,7 @@ static void to_cam(const float *p, int n, float *out, const float f[3], const fl
 static int s_line_rail;                         /* m34: the lines drawn now are this rail's (+1), 0 none */
 static void line3(const float *a, const float *b, const float f[3], const float r[3], const float u[3], uint8_t cr, uint8_t cg, uint8_t cb, int thick)
 {
-    float pa[3], pb[3], ia, ib, ax, ay, bx, by, dx, dy;
+    float pa[3], pb[3], ia, ib, ax, ay, bx, by, dx, dy, s0 = 0, s1 = 1;
     int n, k;
     to_cam(a, 1, pa, f, r, u);
     to_cam(b, 1, pb, f, r, u);
@@ -810,10 +810,21 @@ static void line3(const float *a, const float *b, const float f[3], const float 
     ax = s_cx + pa[0] * s_focal * ia; ay = s_cy - pa[1] * s_focal * ia;
     bx = s_cx + pb[0] * s_focal * ib; by = s_cy - pb[1] * s_focal * ib;
     dx = bx - ax; dy = by - ay;
-    n = (int)ceilf(fmaxf(fabsf(dx), fabsf(dy)));
-    if (n > 20000) return;
+    /* m35: only the part on the screen (from s0 to s1 of it): near the camera a line gets very long
+     * (one over 20000 pixels wasn't drawn: a rail vanished as the camera came near) */
+    {
+        const float at[2] = { ax, ay }, d[2] = { dx, dy }, end[2] = { (float)(G.rw + thick), (float)(G.rh + thick) };
+        for (k = 0; k < 2; k++) {
+            float e0 = (float)-thick - at[k], e1 = end[k] - at[k];
+            if (fabsf(d[k]) < 1e-6f) { if (e0 > 0 || e1 < 0) return; continue; }
+            e0 /= d[k]; e1 /= d[k];
+            s0 = fmaxf(s0, fminf(e0, e1)); s1 = fminf(s1, fmaxf(e0, e1));
+        }
+        if (s0 > s1) return;
+    }
+    n = (int)ceilf(fmaxf(fabsf(dx), fabsf(dy)) * (s1 - s0));
     for (k = 0; k <= n; k++) {
-        float s = n ? (float)k / (float)n : 0, iz = ia + (ib - ia) * s;
+        float s = n ? s0 + (s1 - s0) * (float)k / (float)n : s0, iz = ia + (ib - ia) * s;
         int x = (int)(ax + dx * s), y = (int)(ay + dy * s), ox, oy;
         for (oy = 0; oy < thick; oy++)
             for (ox = 0; ox < thick; ox++) {
