@@ -59,7 +59,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m35"
+#define TOOL_VERSION "m37"
 
 /* ---- the files ---- */
 
