@@ -96,7 +96,8 @@ static struct {
     int *misno;                            /* their numbers */
     JGraf graf;                            /* m42: their graffiti, read with them (jgraf.h) */
     int showgraf, gsel, gdirty;            /* shown, the one picked (-1), changed and not saved */
-    uint8_t *ghere;                        /* m43: which are in the mission shown */
+    uint8_t *ghere;                        /* m43: what the mission shown does with each (JG_), 0 the ones not drawn */
+    int gunused, nunused;                  /* m44: those it lists and never brings out: drawn too, how many */
     int gonly;                             /* a change goes into the mission shown alone, not into all */
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked;
@@ -921,6 +922,7 @@ static void rail_lines(int k, const float f[3], const float r[3], const float u[
 
 /* m42: the graffiti's colours, by size, and whether they're drawn (not while painting surfaces or drawing rails: they'd be in the way) */
 static const uint8_t graf_col[6][3] = { {255,240,130}, {255,200,40}, {255,135,30}, {255,70,70}, {225,70,220}, {80,205,255} };
+static const uint8_t graf_grey[2][3] = { {105,95,125}, {185,185,190} };   /* m44: not used by the mission, only shown by it */
 static const uint8_t s_white[3] = { 255, 255, 255 };
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
@@ -1027,7 +1029,7 @@ static void render(void)
         if (graf_on())                              /* m42: the graffiti's paint, by size; the picked one white */
             for (i = 0; i < G.graf.ntag; i++) {
                 const JTag *t = &G.graf.tag[i];
-                const uint8_t *cl = i == G.gsel ? s_white : graf_col[t->type];
+                const uint8_t *cl = i == G.gsel ? s_white : G.ghere[i] == JG_SPRAY ? graf_col[t->type] : graf_grey[G.ghere[i] == JG_LOCKED];
                 int k, q;
                 if (!G.ghere[i]) continue;
                 for (k = 0; k < t->nv; k += 3) {
@@ -1161,7 +1163,7 @@ static void render(void)
         for (i = 0; i < G.graf.ntag; i++) {
             static const float dm[6][3] = { {1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}, {0,1.4f,0}, {0,-1.4f,0} };
             const JTag *t = &G.graf.tag[i];
-            const uint8_t *cl = i == G.gsel ? s_white : graf_col[t->type];
+            const uint8_t *cl = i == G.gsel ? s_white : G.ghere[i] == JG_SPRAY ? graf_col[t->type] : graf_grey[G.ghere[i] == JG_LOCKED];
             float v[6][3];
             int k, q;
             if (!G.ghere[i]) continue;
@@ -2966,15 +2968,18 @@ static void graf_refresh(void)                  /* the mission shown, or its gra
     int i, m = graf_mis();
     if (!G.ghere) G.ghere = (uint8_t *)malloc((size_t)G.graf.ntag + 1);
     if (!G.ghere) return;
-    for (i = 0; i < G.graf.ntag; i++) G.ghere[i] = m >= 0 && jg_here(&G.graf, m, i);
+    for (G.nunused = i = 0; i < G.graf.ntag; i++) {
+        G.ghere[i] = (uint8_t)(m >= 0 ? jg_use(&G.graf, m, i) : JG_NOT);
+        if (G.ghere[i] == JG_UNUSED) { G.nunused++; if (!G.gunused) G.ghere[i] = JG_NOT; }
+    }
     if (G.gsel >= G.graf.ntag || (G.gsel >= 0 && !G.ghere[G.gsel])) G.gsel = -1;
     G.need = 1;
 }
 
-static int graf_count(int type)                 /* in the mission shown: of a size, or all (-1) */
+static int graf_count(int type, int use)        /* in the mission shown: of a size, or all (-1), and so used */
 {
     int i, n = 0;
-    for (i = 0; G.ghere && i < G.graf.ntag; i++) n += G.ghere[i] && (type < 0 || G.graf.tag[i].type == type);
+    for (i = 0; G.ghere && i < G.graf.ntag; i++) n += G.ghere[i] == use && (type < 0 || G.graf.tag[i].type == type);
     return n;
 }
 
@@ -3140,7 +3145,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             mis_show();
             for (j = 0; j < G.nmis; j++) {
                 mis_pick(j);
-                printf("%s: %d graffiti\n", mis_label(j, gt, sizeof gt), graf_count(-1));
+                printf("%s: %d to spray, %d only shown, %d not used\n", mis_label(j, gt, sizeof gt), graf_count(-1, JG_SPRAY), graf_count(-1, JG_LOCKED), G.nunused);
             }
             for (j = 0; j < G.graf.ntag; j++)
                 printf("%d set %d %s at %.0f %.0f %.0f, paint %d, in %d missions\n", j, G.graf.tag[j].set, graf_text(j, gt, sizeof gt), G.graf.tag[j].p[0],
@@ -3650,6 +3655,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 snprintf(one, sizeof one, "Change only mission %04d", G.misno[G.mis_sel]);
                 G.gonly = nk_combo(ctx, items, 2, was, (int)row - 6, nk_vec2(290, 100));
             } else nk_label_colored(ctx, "In this mission only", NK_TEXT_LEFT, dim);
+            if (G.ghere[G.gsel] != JG_SPRAY)            /* m44 */
+                nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Doesn't appear in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (nk_button_label(ctx, "Remove (Del)")) graf_remove(G.gsel, msg, msgn);
             if (nk_button_label(ctx, "Deselect (Esc)")) { G.gsel = -1; G.need = 1; }
@@ -3729,11 +3736,11 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (sel != G.mis_sel) mis_pick(sel);
                 nk_layout_row_dynamic(ctx, row - 8, 1);
                 check(ctx, "Show it on the stage", &G.showmis);
-                snprintf(t, sizeof t, "Graffiti, by size (%d)", graf_count(-1));   /* m42 */
+                snprintf(t, sizeof t, "Graffiti to spray (%d)", graf_count(-1, JG_SPRAY));   /* m42 */
                 check(ctx, t, &G.showgraf);
                 for (k = 0; k < 6 && G.showgraf; k++) {  /* each size, with its colour */
                     struct nk_rect b;
-                    if (!graf_count(k)) continue;
+                    if (!graf_count(k, JG_SPRAY)) continue;
                     nk_layout_row_template_begin(ctx, row - 10);
                     nk_layout_row_template_push_static(ctx, 44);
                     nk_layout_row_template_push_dynamic(ctx);
@@ -3741,10 +3748,17 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     b = nk_widget_bounds(ctx);
                     nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(b.x + 30, b.y + 5, 10, b.h - 10), 2, nk_rgb(graf_col[k][0], graf_col[k][1], graf_col[k][2]));
                     nk_spacing(ctx, 1);
-                    nk_labelf(ctx, NK_TEXT_LEFT, "%s: %d", jg_type[k], graf_count(k));
+                    nk_labelf(ctx, NK_TEXT_LEFT, "%s: %d", jg_type[k], graf_count(k, JG_SPRAY));
+                }
+                nk_layout_row_dynamic(ctx, row - 8, 1);
+                if (G.showgraf) {                        /* m44: the rest */
+                    if (graf_count(-1, JG_LOCKED)) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "    Only their paint, grey: %d", graf_count(-1, JG_LOCKED));
+                    if (G.nunused) {
+                        snprintf(t, sizeof t, "    Not in this mission (%d)", G.nunused);
+                        if (check(ctx, t, &G.gunused)) graf_refresh();
+                    }
                 }
                 ms = &G.msn[G.mis_sel];
-                nk_layout_row_dynamic(ctx, row - 8, 1);
                 snprintf(t, sizeof t, "Crowd paths, pink (%d)", ms->ped.npath);
                 check(ctx, t, &G.showped);
                 snprintf(t, sizeof t, "Spawns, green (%d)", ms->nsp);

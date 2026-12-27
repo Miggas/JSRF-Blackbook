@@ -41,11 +41,12 @@ static int tag_of(JGraf *g, const uint8_t *r, int id)
     return g->ntag++;
 }
 
-/* what the script asks for: graffiti sprayed (command 7: so many; 8: all) and the lists it brings out (132 to 134) */
+/* what the script asks for: graffiti sprayed (command 7: so many; 8: all), and the lists it brings out: 132 to be
+ * sprayed, 133 shown alone (the game's Tag::Exec0Default: never active), 134 as Graffiti Wars has them */
 static void script_read(JGMission *m, const uint8_t *b, size_t n)
 {
     int k;
-    uint32_t i;
+    uint32_t i, spray = 0;
     for (k = 0; k < 4; k++) {
         uint32_t o = u32(b + SCRIPT + 8 * k), c = u32(b + SCRIPT + 4 + 8 * k);
         if (!o || !fits(n, o, c, COMMAND)) continue;
@@ -56,9 +57,13 @@ static void script_read(JGMission *m, const uint8_t *b, size_t n)
                 int want = op == 7 ? (int)u32(q + 24) : 1;
                 if (want < 1) want = 1;
                 if (want > m->need) m->need = want;
-            } else if (k != 1 && op >= 132 && op <= 134 && a < 32) m->spawned |= 1u << a;
+            } else if (k != 1 && op >= 132 && op <= 134 && a < 32) {
+                m->spawned |= 1u << a;
+                if (op != 133) spray |= 1u << a;
+            }
         }
     }
+    m->locked = m->spawned & ~spray;
 }
 
 static void mission_free(JGMission *m) { free(m->list); free(m->ent); }
@@ -163,6 +168,22 @@ int jg_here(const JGraf *g, int m, int tag)
     int i, n = 0;
     for (i = first(m); i < last(g, m); i++) n += in_mission(&g->mis[i], tag);
     return n;
+}
+
+int jg_use(const JGraf *g, int mi, int tag)
+{
+    const JGMission *m = &g->mis[mi];
+    int l, k, best = JG_NOT;
+    for (l = 0; l < m->nlist; l++)
+        for (k = 0; k < m->list[l].n; k++) {
+            const struct JGEnt *e = &m->ent[m->list[l].first + k];
+            const uint32_t bit = l < 32 ? 1u << l : 0;
+            int u;
+            if (e->tag != tag || e->gone) continue;
+            u = !(m->spawned & bit) ? JG_UNUSED : m->locked & bit ? JG_LOCKED : JG_SPRAY;
+            if (u > best) best = u;
+        }
+    return best;
 }
 
 int jg_needed(const JGraf *g, int mi, int tag)

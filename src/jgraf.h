@@ -25,7 +25,8 @@ typedef struct {
     struct JGList { uint32_t off; int first, n, now; } *list;    /* its entries as read, and how many it has now */
     struct JGEnt { uint8_t b[12]; int tag; uint8_t gone; } *ent; int nent;    /* tag: in JGraf.tag (-1: not a graffiti); gone: removed (m43: in this mission) */
     int need;               /* its script waits for this many sprayed (0: none) ... */
-    uint32_t spawned;       /* ... among these lists */
+    uint32_t spawned;       /* ... among these lists: those its script brings out (a bit each) */
+    uint32_t locked;        /* m44: of these, the ones only shown: their paint stays, none can be sprayed (the fights and races) */
 } JGMission;
 
 typedef struct {
@@ -39,6 +40,9 @@ int  jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t
 int  jg_paint_add(JGraf *g, int set, const uint8_t *b, size_t n);                       /* its .dat: how many read */
 /* mission m: its number in JGraf.mis; -1: every mission */
 int  jg_here(const JGraf *g, int m, int tag);       /* how many of them have it */
+/* m44: what mission m does with it: the file lists every graffiti of the stage, its script picks the lists it uses */
+enum { JG_NOT, JG_UNUSED, JG_LOCKED, JG_SPRAY };    /* not in it; listed, never brought out; its paint shown; to be sprayed */
+int  jg_use(const JGraf *g, int m, int tag);
 int  jg_needed(const JGraf *g, int m, int tag);     /* the number of one that couldn't be played right without it, or -1 */
 void jg_remove(JGraf *g, int m, int tag);
 int  jg_gone(const JGraf *g, int m);                /* how many were removed since they were read */

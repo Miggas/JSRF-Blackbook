@@ -77,7 +77,7 @@ Some plain railings in the game are marked as half-pipe edges too; without a hal
 
 What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
 
-**Graffiti** are coloured by size. Click one and press **Remove** (Del) to take it out. The story's missions each have their own copy of a stage's graffiti, so a change goes into all of them, unless you choose to change only the one shown. A mission that waits for graffiti to be sprayed keeps at least one.
+**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one and press **Remove** (Del) to take it out. The story's missions each have their own copy of a stage's graffiti, so a change goes into all of them, unless you choose to change only the one shown. A mission that waits for graffiti to be sprayed keeps at least one.
 
 ## Sounds and music
 
