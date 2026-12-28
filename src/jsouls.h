@@ -21,6 +21,8 @@ int  jsoul_to_all(JSouls *c, int m, int i);
 /* s put at p, its camera as `from` had it if nothing is in the way there, else turned, else nearer too: 0, or -1 no clear view (as from's) */
 int  jsoul_place(JSl *s, const JSl *from, const float p[3], const JStage *st);
 void jsoul_turn(JSl *s, float deg);                 /* its camera, round it */
+void jsoul_aim(JSl *s, const float end[3]);          /* m55: where its camera stops; where it starts turns with it, as far from the soul as it was */
+void jsoul_start(JSl *s, float far);                /* how far along the ground it starts */
 int  jsoul_seen(const JSl *s, const JStage *st);    /* nothing between it and its camera */
 void *jsoul_state(const JSouls *c);                 /* all of them as they are, for jsoul_set_state (malloc'd) */
 void jsoul_set_state(JSouls *c, const void *st);

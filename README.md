@@ -100,7 +100,9 @@ These too are only changed in the mission shown. **These cans in all missions** 
 **Graffiti souls** are white crosses. Click one to see which graffiti it gives, by its number in **Graffiti**.
 
 - **Move**: G, then click where it goes. Page Up, Page Down and **Height** raise and lower it.
-- **Its camera**: when a soul appears, the game shows it from there: the yellow line is the camera's way. It moves with the soul, and turns or comes nearer when a wall is in the way. [ and ] turn it, and **Look from its camera** shows what it will see.
+- **Its camera**: when a soul appears, the game shows it from there: the yellow line is the camera's way. It moves with the soul, and turns or comes nearer when a wall is in the way; a red line means one still is.
+- **Moving its camera**: C, or a click on the line's big end, then click where it stops; Page Up and Page Down raise and lower it meanwhile. [ and ] turn it, and its direction, how far and how high it stops, and how far it starts can be typed. **Put it where I'm looking from** takes the view's place, and **Look from it** shows what it will see. It always looks at the soul.
+- A soul itself has no direction: the game draws them all the same way round.
 
 A soul is moved in the mission shown; **Put it here in all missions** does it for the others, so it doesn't change place between chapters. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
 

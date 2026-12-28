@@ -157,6 +157,28 @@ void jsoul_turn(JSl *s, float deg)
     cameras(s, &from, deg, 1);
 }
 
+void jsoul_aim(JSl *s, const float end[3])
+{
+    const JSl from = *s;
+    const float x0 = from.cam[1][0] - from.p[0], z0 = from.cam[1][2] - from.p[2], x = end[0] - from.p[0], z = end[2] - from.p[2];
+    if (x * x + z * z > 1e-6f && x0 * x0 + z0 * z0 > 1e-6f) {
+        const float a = atan2f(x, z) - atan2f(x0, z0), ca = cosf(a), sa = sinf(a);
+        const float sx = from.cam[0][0] - from.p[0], sz = from.cam[0][2] - from.p[2];
+        s->cam[0][0] = from.p[0] + sx * ca + sz * sa;
+        s->cam[0][2] = from.p[2] + sz * ca - sx * sa;
+    }
+    memcpy(s->cam[1], end, 12);
+}
+
+void jsoul_start(JSl *s, float far)
+{
+    float x = s->cam[0][0] - s->p[0], z = s->cam[0][2] - s->p[2], l = sqrtf(x * x + z * z);
+    if (l < 1e-3f) { x = s->cam[1][0] - s->p[0]; z = s->cam[1][2] - s->p[2]; l = sqrtf(x * x + z * z); }
+    if (l < 1e-3f) { x = 0; z = l = 1; }
+    s->cam[0][0] = s->p[0] + x / l * far;
+    s->cam[0][2] = s->p[2] + z / l * far;
+}
+
 /* a state: every mission's, one after another (their numbers never change) */
 void *jsoul_state(const JSouls *c)
 {

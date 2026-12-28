@@ -115,6 +115,7 @@ static struct {
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
     JSouls souls;                          /* m54: their graffiti souls */
+    int ucam;                              /* m55: what follows the mouse is where its camera stops */
     int usel, ugrab;                       /* the soul picked (-1); it follows the mouse (2 once moved) */
     JSl ufrom; float uup;                  /* as it was when that began, and its height over the ground */
     int csel, cgrab;                       /* the can picked (-1); it follows the mouse (2 once moved) */
@@ -1221,8 +1222,13 @@ static void render(void)
                     float h;
                     diamond(so->p, 9.0f, f, r, u, s_white);
                     if (!can_height(so->p, &h)) { memcpy(t, so->p, 12); t[1] -= h; line3(so->p, t, f, r, u, 255, 255, 255, 1); }
-                    line3(so->cam[0], so->cam[1], f, r, u, s_yellow[0], s_yellow[1], s_yellow[2], thick + 1);
-                    diamond(so->cam[1], 4.0f, f, r, u, s_yellow);
+                    if (fabsf(so->cam[1][0] - G.pos[0]) + fabsf(so->cam[1][1] - G.pos[1]) + fabsf(so->cam[1][2] - G.pos[2]) > 12) {   /* not when looking from there */
+                                                   /* m55: red with a wall in the way; the end that can be moved bigger */
+                        const uint8_t *cl = jsoul_seen(so, &G.s) ? s_yellow : s_red;
+                        line3(so->cam[0], so->cam[1], f, r, u, cl[0], cl[1], cl[2], thick + 1);
+                        diamond(so->cam[0], 2.0f, f, r, u, cl);
+                        diamond(so->cam[1], 6.0f, f, r, u, cl);
+                    }
                 }
             }
         if (G.showparked)                          /* parked cars: a blue cross */
@@ -3490,10 +3496,17 @@ static void can_edit(const float d[3], int type, int del, char *msg, size_t msgn
 
 /* m52: a thing's height as a number: what's on the mouse (held: it goes there with it), or where p is. Its change for p; *first: the
  * first of a run of changes to `who`, which are one undo */
-static float height_field(struct nk_context *ctx, float *held, const float p[3], int who, int *first)
+static int run_first(int who)
 {
     static Uint64 typed;
     static int of = -1, undos;
+    const int first = of != who || undos != G.nundo || !G.nundo || SDL_GetTicks64() - typed > 700;
+    of = who; undos = G.nundo + (first && G.nundo < 64); typed = SDL_GetTicks64();
+    return first;
+}
+
+static float height_field(struct nk_context *ctx, float *held, const float p[3], int who, int *first)
+{
     float h, h0;
     int ground = 1;
     if (held) h = *held;
@@ -3502,8 +3515,7 @@ static float height_field(struct nk_context *ctx, float *held, const float p[3],
     nk_property_float(ctx, ground ? "#Height:" : "#Y:", ground ? 0 : -100000.0f, &h, 100000.0f, 1.0f, 0.25f);
     if (h == h0) return 0;
     if (held) { *held = h; return 0; }
-    *first = of != who || undos != G.nundo || !G.nundo || SDL_GetTicks64() - typed > 700;
-    of = who; undos = G.nundo + (*first && G.nundo < 64); typed = SDL_GetTicks64();
+    *first = run_first(who);
     return h - h0;
 }
 
@@ -3583,7 +3595,7 @@ static void soul_changed(const char *what, char *msg, size_t msgn)
 {
     const int all = jsoul_alike(&G.souls, G.mis_sel, G.usel);
     snprintf(msg, msgn, "%s in mission %04d%s. Save to keep it.%s", what, G.misno[G.mis_sel], all > 1 ? " only" : "",
-             jsoul_seen(soul_here(), &G.s) ? "" : " A wall is in its camera's way: turn the camera, or move the soul.");
+             jsoul_seen(soul_here(), &G.s) ? "" : " A wall is in its camera's way: move the camera or the soul.");
     G.gdirty = 1; G.leave_ask = 0; G.need = 1;
 }
 
@@ -3592,6 +3604,7 @@ static void soul_grab(void)
     const JSl *so = soul_here();
     if (!so || G.ugrab || soul_snap()) return;
     G.ugrab = 1;
+    G.ucam = 0;
     G.ufrom = *so;
     if (can_height(so->p, &G.uup)) G.uup = SOUL_UP;     /* it keeps its height */
 }
@@ -3609,7 +3622,32 @@ static void soul_drop(char *msg, size_t msgn)
     if (G.ugrab == 1) { soul_ungrab(); return; }
     if (!G.ugrab) return;
     G.ugrab = 0;
-    soul_changed("Moved", msg, msgn);
+    soul_changed(G.ucam ? "Camera moved" : "Moved", msg, msgn);
+}
+
+/* m55: where its camera stops, on the mouse: level, at the height it's at */
+static void soul_cam_grab(void)
+{
+    if (!soul_here() || G.ugrab || soul_snap()) return;
+    G.ugrab = G.ucam = 1;
+    G.need = 1;
+}
+
+/* is the mouse on that end of the yellow line */
+static int soul_cam_at(float mx, float my)
+{
+    const JSl *so = soul_here();
+    float x, y;
+    return so && !ed_screen(so->cam[1], &x, &y) && (x - mx) * (x - mx) + (y - my) * (y - my) < 144;
+}
+
+static void soul_cam_put(const float end[3], char *msg, size_t msgn)     /* there in one go */
+{
+    if (!soul_here()) return;
+    soul_drop(msg, msgn);
+    if (soul_snap()) return;
+    jsoul_aim(soul_here(), end);
+    soul_changed("Camera moved", msg, msgn);
 }
 
 static void soul_follow(float mx, float my)     /* along the surfaces under the mouse */
@@ -3617,6 +3655,14 @@ static void soul_follow(float mx, float my)     /* along the surfaces under the 
     JSl *so = soul_here();
     float p[3];
     if (!so) { soul_ungrab(); return; }
+    if (G.ucam) {
+        if (ed_ray_y(mx, my, so->cam[1][1], p) || !memcmp(p, so->cam[1], 12)
+            || hypotf(p[0] - so->p[0], p[2] - so->p[2]) > 1000) return;     /* the horizon: too far to mean it */
+        jsoul_aim(so, p);
+        G.ugrab = 2;
+        G.need = 1;
+        return;
+    }
     if (can_place(mx, my, G.uup, p) || !memcmp(p, so->p, 12)) return;
     jsoul_place(so, &G.ufrom, p, &G.s);
     G.ugrab = 2;
@@ -3836,6 +3882,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             if (so) { soul_grab(); k = jsoul_place(so, &G.ufrom, at, &G.s); G.ugrab = 2; soul_drop(msg, msgn); printf("soul placed: %d, seen %d\n", k, jsoul_seen(so, &G.s)); }
         }
         else if (sscanf(tok, "uturn %f", &a) == 1) soul_edit(0, a, msg, msgn);
+        else if (sscanf(tok, "ucam %f %f %f", &a, &b2, &c) == 3) { const float e[3] = { a, b2, c }; soul_cam_put(e, msg, msgn); }     /* m55 */
         else if (sscanf(tok, "uup %f", &a) == 1) soul_edit(a, 0, msg, msgn);
         else if (!strncmp(tok, "uall", 4)) soul_to_all(msg, msgn);
         else if (!strncmp(tok, "cdel", 4)) can_edit(NULL, -1, 1, msg, msgn);
@@ -4152,6 +4199,33 @@ static int btn_on(struct nk_context *ctx, const char *label, int on)
 }
 
 /* m54: the picked soul */
+static void soul_cam_fields(struct nk_context *ctx, char *msg, size_t msgn)
+{
+    JSl *so = soul_here(), now = *so;
+    const float x = so->cam[1][0] - so->p[0], z = so->cam[1][2] - so->p[2];
+    const float dir0 = x * x + z * z > 1e-6f ? atan2f(x, z) * 180 / 3.14159265f : 0, far0 = hypotf(x, z);
+    const float up0 = so->cam[1][1] - so->p[1], from0 = hypotf(so->cam[0][0] - so->p[0], so->cam[0][2] - so->p[2]);
+    float dir = dir0, far = far0, up = up0, from = from0, end[3];
+    nk_property_float(ctx, "#Direction:", -360, &dir, 360, 5, 0.5f);
+    nk_property_float(ctx, "#Stops away:", 1, &far, fmaxf(5000, far0), 5, 1);
+    nk_property_float(ctx, "#Stops up:", fminf(-5000, up0), &up, fmaxf(5000, up0), 5, 1);
+    nk_property_float(ctx, "#Starts away:", 1, &from, fmaxf(5000, from0), 1, 0.5f);
+    if (G.ugrab) return;                        /* on the mouse: only shown */
+    if (far0 < 1 && far == 1) far = far0;       /* the least it can be: not a change by hand */
+    if (from0 < 1 && from == 1) from = from0;
+    if (dir == dir0 && far == far0 && up == up0 && from == from0) return;
+    if (dir != dir0 || far != far0 || up != up0) {
+        end[0] = so->p[0] + sinf(dir * 3.14159265f / 180) * far;
+        end[1] = so->p[1] + up;
+        end[2] = so->p[2] + cosf(dir * 3.14159265f / 180) * far;
+        jsoul_aim(&now, end);
+    }
+    if (from != from0) jsoul_start(&now, from);
+    if (run_first(2000000 + G.usel) && soul_snap()) return;
+    *so = now;
+    soul_changed("Camera moved", msg, msgn);
+}
+
 static void soul_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
 {
     JSl *so = soul_here();
@@ -4162,18 +4236,22 @@ static void soul_panel(struct nk_context *ctx, float row, char *msg, size_t msgn
     nk_layout_row_dynamic(ctx, row - 6, 1);
     jsoul_name(so->id, nm, sizeof nm);
     nk_labelf(ctx, NK_TEXT_LEFT, "Graffiti soul: gives %s", nm);
-    d = height_field(ctx, G.ugrab ? &G.uup : NULL, so->p, 1000000 + G.usel, &first);
-    if (d != 0 && !(first && soul_snap())) {
+    d = height_field(ctx, G.ugrab && !G.ucam ? &G.uup : NULL, so->p, 1000000 + G.usel, &first);
+    if (d != 0 && !G.ugrab && !(first && soul_snap())) {
         so->p[1] += d; so->cam[0][1] += d; so->cam[1][1] += d;
         soul_changed("Moved", msg, msgn);
     }
     nk_layout_row_dynamic(ctx, row - 4, 2);
-    if (btn_on(ctx, G.ugrab ? "Click to drop it" : "Move (G)", G.ugrab)) soul_grab();
+    if (btn_on(ctx, G.ugrab && !G.ucam ? "Click to drop it" : "Move (G)", G.ugrab && !G.ucam)) soul_grab();
     if (nk_button_label(ctx, "Deselect (Esc)")) { soul_drop(msg, msgn); soul_pick(-1); return; }
-    if (nk_button_label(ctx, "Turn camera ([)")) soul_edit(0, 15, msg, msgn);
-    if (nk_button_label(ctx, "Turn camera (])")) soul_edit(0, -15, msg, msgn);
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    nk_label_colored(ctx, "Its camera, when it appears:", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
+    soul_cam_fields(ctx, msg, msgn);
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (btn_on(ctx, G.ugrab && G.ucam ? "Click to drop it" : "Move it (C)", G.ugrab && G.ucam)) soul_cam_grab();
+    if (nk_button_label(ctx, "Look from it")) soul_look();
     nk_layout_row_dynamic(ctx, row - 4, 1);
-    if (nk_button_label(ctx, "Look from its camera")) soul_look();
+    if (nk_button_label(ctx, "Put it where I'm looking from")) soul_cam_put(G.pos, msg, msgn);
     if (all > 1) {
         if (!G.ugrab && jsoul_same(&G.souls, G.mis_sel, G.usel) < all) {
             snprintf(t, sizeof t, "Put it here in all %d missions", all);
@@ -4281,6 +4359,7 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "G", "Move it with the mouse, click to drop" },
         { "", "(graffiti, cans, souls: over walls and floors)" },
         { "Right click", "Put it back (while moving)" },
+        { "C", "Move a picked soul's camera, click to drop" },
         { "[ / ]", "Turn 15 degrees (a soul: its camera)" },
         { "Shift+[ / ]", "Turn 90 degrees" },
         { "Page Up / Down", "Raise / lower 1 (Shift: 10)" },
@@ -4843,7 +4922,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (soul_here()) {                    /* m54 */
                     const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
                     if (!ctrl && KEYHIT(SDL_SCANCODE_G)) soul_grab();
-                    if (up != 0 && G.ugrab) G.uup = fmaxf(G.uup + up, 0);
+                    if (!ctrl && KEYHIT(SDL_SCANCODE_C)) soul_cam_grab();     /* m55 */
+                    if (up != 0 && G.ugrab && G.ucam) { soul_here()->cam[1][1] += up; G.ugrab = 2; G.need = 1; }
+                    else if (up != 0 && G.ugrab) G.uup = fmaxf(G.uup + up, 0);
                     else if (up != 0) soul_edit(up, 0, msg, msgn);
                     if (KEYHIT(SDL_SCANCODE_LEFTBRACKET)) soul_edit(0, shift ? 90.0f : 15.0f, msg, msgn);
                     if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET)) soul_edit(0, shift ? -90.0f : -15.0f, msg, msgn);
@@ -4947,6 +5028,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                             else { brush_mark(t); brush_paint(); }
                         }
                     }
+                    else if (!G.pmoved && !shift && soul_cam_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) soul_cam_grab();     /* m55 */
                     else if (!G.pmoved && !shift && soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)    /* m54 */
                         soul_pick(soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
                     else if (!G.pmoved && !shift && can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)     /* m51: a can before what's behind it */
