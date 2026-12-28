@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti and spray cans, and move the souls, in the whole story or in one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti and spray cans, and move the souls and the spawns, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -105,6 +105,14 @@ These too are only changed in the mission shown. **These cans in all missions** 
 - A soul itself has no direction: the game draws them all the same way round.
 
 A soul is moved in the mission shown; **Put it here in all missions** does it for the others, so it doesn't change place between chapters. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
+
+**Spawns** are green posts, with an arrow the way you face; yellow ones are where you skate to by yourself, on coming in or when turned back at a closed way. Purple ones (**Fall-out warps**) are where falling out puts you back. Click one to see what the game uses it for.
+
+- **Move**: G, then click where it goes. Page Up, Page Down and **Height** raise and lower it. One you come in at has two ends, its place and where it skates to: each is moved apart, and it keeps facing its way.
+- **Turn**: [ and ], **Direction**, or **Face my way** for the way the view looks. **Look from it** goes behind it.
+- Several are often on the same spot, and are moved together.
+
+They're changed in the mission shown; **The same in all missions** does it for the others that have the same one. They can't be added or removed: the game goes by their numbers. A graffiti stop that is moved doesn't take along the spawn you come back at.
 
 ## Sounds and music
 
