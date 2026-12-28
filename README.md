@@ -77,12 +77,12 @@ Some plain railings in the game are marked as half-pipe edges too; without a hal
 
 What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
 
-**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from.
+**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from, the yellow marks where each spray goes.
 
 - **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
 - **Remove** (Del).
 
-Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Put it where the player can get to: the box moves with it.
+Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Its marks go in front of the walls it lands on. Put it where the player can get to: up to about 45 above the ground, it can be sprayed from the ground.
 
 The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Put it here in all missions** and **Remove from all missions** do it for the whole story. A mission that waits for graffiti to be sprayed keeps at least one.
 

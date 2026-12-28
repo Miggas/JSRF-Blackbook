@@ -19,6 +19,7 @@
 #include "jpaths.h"
 #include "jgraf.h"
 #include "jgplace.h"
+#include "jgmarks.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
@@ -925,10 +926,23 @@ static void rail_lines(int k, const float f[3], const float r[3], const float u[
 /* m42: the graffiti's colours, by size, and whether they're drawn (not while painting surfaces or drawing rails: they'd be in the way) */
 static const uint8_t graf_col[6][3] = { {255,240,130}, {255,200,40}, {255,135,30}, {255,70,70}, {225,70,220}, {80,205,255} };
 static const uint8_t graf_grey[2][3] = { {105,95,125}, {185,185,190} };   /* m44: not used by the mission, only shown by it */
-static const uint8_t s_white[3] = { 255, 255, 255 }, s_red[3] = { 255, 60, 50 };
+static const uint8_t s_white[3] = { 255, 255, 255 }, s_red[3] = { 255, 60, 50 }, s_yellow[3] = { 255, 225, 60 };
 #define GRAF_LIES 0.95f                         /* m46: less of it painted than this: said */
 #define GRAF_FEW 0.6f                           /* m47: than this: red while it's moved */
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
+
+static void diamond(const float p[3], float size, const float f[3], const float r[3], const float u[3], const uint8_t c[3])
+{
+    static const float dm[6][3] = { {1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}, {0,1.4f,0}, {0,-1.4f,0} };
+    float v[6][3];
+    int k, q;
+    for (k = 0; k < 6; k++) for (q = 0; q < 3; q++) v[k][q] = p[q] + dm[k][q] * size;
+    for (k = 0; k < 4; k++) {
+        line3(v[k], v[(k + 1) & 3], f, r, u, c[0], c[1], c[2], 2);
+        line3(v[k], v[4], f, r, u, c[0], c[1], c[2], 2);
+        line3(v[k], v[5], f, r, u, c[0], c[1], c[2], 2);
+    }
+}
 
 /* a box, its corners by which side of each of its three ways they're on (bits) */
 static void box3(float c[8][3], const float f[3], const float r[3], const float u[3], uint8_t cr, uint8_t cg, uint8_t cb)
@@ -1173,18 +1187,14 @@ static void render(void)
     }
     if (graf_on())                                  /* m42: the graffiti's arrows: a diamond where the game has its own */
         for (i = 0; i < G.graf.ntag; i++) {
-            static const float dm[6][3] = { {1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}, {0,1.4f,0}, {0,-1.4f,0} };
             const JTag *t = &G.graf.tag[i];
             const uint8_t *cl = i == G.gsel ? s_white : G.ghere[i] == JG_SPRAY ? graf_col[t->type] : graf_grey[G.ghere[i] == JG_LOCKED];
-            float v[6][3];
-            int k, q;
+            float at[3];
+            int k;
             if (!G.ghere[i]) continue;
-            for (k = 0; k < 6; k++) for (q = 0; q < 3; q++) v[k][q] = t->p[q] + dm[k][q] * 5.0f;
-            for (k = 0; k < 4; k++) {
-                line3(v[k], v[(k + 1) & 3], f, r, u, cl[0], cl[1], cl[2], 2);
-                line3(v[k], v[4], f, r, u, cl[0], cl[1], cl[2], 2);
-                line3(v[k], v[5], f, r, u, cl[0], cl[1], cl[2], 2);
-            }
+            diamond(t->p, 5.0f, f, r, u, cl);
+            if (i == G.gsel && t->marks > 1)         /* m48: and each spray's own */
+                for (k = 0; !jg_mark_at(t, k, at); k++) diamond(at, 2.5f, f, r, u, s_yellow);
         }
     if (obj_ok()) {                                /* m28: the picked prop's box (m29: or piece's) */
         float lo[3], hi[3], c[8][3];
@@ -3319,6 +3329,16 @@ static void graf_cut_test(int i)
             }
         }
         on[0] = jg_on(a, b, 0.1f); on[1] = jg_on(b, a, 0.1f);
+        if (got >= 0) {                              /* m48: its marks laid out here again, against the game's: how far apart, at most and on average */
+            float p[3], q[3], d, most = 0, sum = 0;
+            jg_marks(&G.graf.tag[c], &G.s);
+            for (k = 0; !jg_mark_at(a, k, p) && !jg_mark_at(b, k, q); k++) {
+                d = sqrtf((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]));
+                sum += d; most = d > most ? d : most;
+            }
+            printf("marks %s: apart %.1f, at most %.1f; zone's height %.0f, the game's %.0f\n", graf_text(i, gt, sizeof gt), sum / (float)k, most,
+                   fabsf(b->geo[10] - b->geo[1]), fabsf(a->geo[10] - a->geo[1]));
+        }
         printf("cut %s: found %.3f, triangles %d -> %d, area %.0f -> %.0f, the game's on it %.3f, it on the game's %.3f, %.1f ms\n", graf_text(i, gt, sizeof gt), got, a->nv / 3, b->nv / 3, ar[0], ar[1], on[0], on[1], ms);
     }
     jg_drop_last(&G.graf);

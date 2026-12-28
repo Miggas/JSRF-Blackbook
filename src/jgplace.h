@@ -1,8 +1,9 @@
 /* m46: a graffiti moved: laid on another surface, turned and slid on the one
  * it's on. Where it can be sprayed from, its arrow, its marks and their
  * cameras go together, as a stiff thing. m47: its paint is cut again from the
- * surfaces where it lands (jgcut.h), but a graffiti stop's, which keeps its
- * shape: a flat piece of floor. */
+ * surfaces where it lands (jgcut.h), m48: and its marks laid out on them
+ * (jgmarks.h), but a graffiti stop's, which keeps its shape: a flat piece of
+ * floor. */
 #pragma once
 #include "jgraf.h"
 #include "jgcut.h"
