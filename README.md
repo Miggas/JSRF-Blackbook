@@ -91,7 +91,8 @@ The story's missions each have their own copy of a stage's graffiti, so a change
 **Spray cans** are posts in their colour: yellow gives 1 can, blue 5, and red gives health. Click one to pick it.
 
 - **Add cans**: with nothing picked, choose a colour, then click wherever one goes, as many as you like. Esc or a right click stops. Ctrl+D adds more like the one picked.
-- **Move**: G, then click where it goes; it keeps its height over the ground. Page Up and Page Down raise and lower it, 10 at a time with Shift.
+- **Move**: G, then click where it goes; it keeps its height over the ground.
+- **Height** is how far over the ground it is, also while moving one or adding some. Page Up and Page Down change it by 1, or by 10 with Shift. The game's are mostly at 8.
 - **Yellow**, **Blue**, **Red** change what it is, and Del removes it.
 
 These too are only changed in the mission shown. **These cans in all missions** gives its cans to the others that had the same ones: the story's, the test runs' or the versus modes'. Their own changes are replaced by them.

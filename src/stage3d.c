@@ -39,6 +39,8 @@ typedef struct {
     uint32_t id;
 } STri;
 
+#define CAN_UP 8.0f                             /* m51: a can's height over the ground: the game's most common */
+
 static struct {
     JStage s;
     int open;
@@ -112,7 +114,7 @@ static struct {
     int csel, cgrab;                       /* the can picked (-1); it follows the mouse (2 once moved) */
     int cnew;                              /* cans being added, of a type (-1 none) ... */
     float cghost[3]; int cok;              /* ... where the next goes; there's a place under the mouse */
-    float cfrom;                           /* the picked one's height over the ground */
+    float cfrom, cup;                      /* m52: over the ground: the one being moved, those being added */
     int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked;
     char sname[16];                        /* the stage's name (Stg11) */
     int help;                              /* m29t: the shortcuts window open */
@@ -268,7 +270,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jcan_free(&G.cans); free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0;     /* m51 */
+        jcan_free(&G.cans); free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
         jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.ggrab = G.gnew = G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
@@ -945,12 +947,12 @@ static void rail_lines(int k, const float f[3], const float r[3], const float u[
 static const uint8_t graf_col[6][3] = { {255,240,130}, {255,200,40}, {255,135,30}, {255,70,70}, {225,70,220}, {80,205,255} };
 static const uint8_t graf_grey[2][3] = { {105,95,125}, {185,185,190} };   /* m44: not used by the mission, only shown by it */
 static const uint8_t s_white[3] = { 255, 255, 255 }, s_red[3] = { 255, 60, 50 }, s_yellow[3] = { 255, 225, 60 };
-#define CAN_UP 8.0f                             /* m51: a can's height over the ground: the game's most common */
 #define GRAF_LIES 0.95f                         /* m46: less of it painted than this: said */
 #define GRAF_FEW 0.6f                           /* m47: than this: red while it's moved */
 static int graf_nowhere(void) { return G.gnew && G.ggrab == 1; }     /* m50: the picked one is new, and not put anywhere yet */
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
+static int can_height(const float p[3], float *h);
 static int cans_on(void) { return G.showmis && G.showpick && !G.brush && !G.draw && G.mis_sel >= 0 && G.mis_sel < G.cans.nmis; }     /* m51 */
 
 static void diamond(const float p[3], float size, const float f[3], const float r[3], const float u[3], const uint8_t c[3])
@@ -1193,11 +1195,13 @@ static void render(void)
                 const JCan *cn = &cm->can[k], next = { { G.cghost[0], G.cghost[1], G.cghost[2] }, G.cnew, 0 };
                 static const uint8_t pc[6][3] = { {255,220,40}, {60,140,255}, {255,60,60}, {255,60,60}, {80,220,80}, {255,255,255} };
                 int ty;
+                float h;
                 if (k == cm->n) { if (G.cnew < 0 || !G.cok) break; cn = &next; }
                 ty = cn->type >= 0 && cn->type < 6 ? cn->type : 5;
                 memcpy(t, cn->p, 12); t[1] += 8;
                 line3(cn->p, t, f, r, u, pc[ty][0], pc[ty][1], pc[ty][2], thick + 2);
-                if (k == G.csel || k == cm->n) { memcpy(t, cn->p, 12); t[1] += 4; diamond(t, 6.0f, f, r, u, s_white); }
+                if (k == G.csel || k == cm->n) { memcpy(t, cn->p, 12); t[1] += 4; diamond(t, 6.0f, f, r, u, s_white);
+                    if (!can_height(cn->p, &h)) { memcpy(t, cn->p, 12); t[1] -= h; line3(cn->p, t, f, r, u, 255, 255, 255, 1); } }    /* m52: down to the ground */
             }
         }
         if (G.showsoul)                            /* graffiti souls: a white cross up high */
@@ -3395,13 +3399,22 @@ static int can_place(float mx, float my, float up, float out[3])
     return 0;
 }
 
+/* m52: a can's height over the ground under it: 0, or -1 none there */
+static int can_height(const float p[3], float *h)
+{
+    const float at[3] = { p[0], p[1] + 0.1f, p[2] };    /* one lying on it too */
+    float y;
+    if (jg_ground(&G.s, at, 1000, &y)) return -1;
+    *h = fmaxf(p[1] - y, 0);
+    return 0;
+}
+
 static void can_grab(void)
 {
     const JCMission *m = cans_here();
-    float y;
     if (!m || G.csel < 0 || G.csel >= m->n || G.cgrab || can_snap()) return;
     G.cgrab = 1;
-    G.cfrom = !jg_ground(&G.s, m->can[G.csel].p, 200, &y) ? m->can[G.csel].p[1] - y : CAN_UP;     /* it keeps its height */
+    if (can_height(m->can[G.csel].p, &G.cfrom)) G.cfrom = CAN_UP;      /* it keeps its height */
 }
 
 static void can_ungrab(void)                    /* back where it was */
@@ -3427,7 +3440,7 @@ static void can_follow(float mx, float my)
     float p[3];
     int ok;
     if (!m) { can_ungrab(); G.cnew = -1; return; }
-    ok = !can_place(mx, my, G.cgrab ? G.cfrom : CAN_UP, p);
+    ok = !can_place(mx, my, G.cgrab ? G.cfrom : G.cup, p);
     if (G.cgrab) {
         if (!ok || !memcmp(p, m->can[G.csel].p, 12)) return;
         memcpy(m->can[G.csel].p, p, 12);
@@ -3454,6 +3467,27 @@ static void can_edit(const float d[3], int type, int del, char *msg, size_t msgn
         if (type >= 0) m->can[G.csel].type = type;
     }
     cans_changed(del ? "Removed" : type >= 0 ? "Changed" : "Moved", msg, msgn);
+}
+
+/* m52: the height of the picked one, the one being moved, or those being added, by its number: a run of changes is one undo */
+static void can_height_edit(struct nk_context *ctx, char *msg, size_t msgn)
+{
+    static Uint64 typed;
+    static int of = -1, undos;
+    JCMission *m = cans_here();
+    float *held = G.cnew >= 0 ? &G.cup : G.cgrab ? &G.cfrom : NULL, h, h0;
+    int ground = 1;
+    if (!m || (!held && (G.csel < 0 || G.csel >= m->n))) { nk_label(ctx, "", NK_TEXT_LEFT); return; }
+    if (held) h = *held;
+    else if (can_height(m->can[G.csel].p, &h)) { h = m->can[G.csel].p[1]; ground = 0; }      /* none under it: where it is */
+    h0 = h;
+    nk_property_float(ctx, ground ? "#Height:" : "#Y:", ground ? 0 : -100000.0f, &h, 100000.0f, 1.0f, 0.25f);
+    if (h == h0) return;
+    if (held) { *held = h; return; }            /* it goes there with the mouse */
+    if (of != G.csel || undos != G.nundo || !G.nundo || SDL_GetTicks64() - typed > 700) { if (can_snap()) return; }
+    of = G.csel; undos = G.nundo; typed = SDL_GetTicks64();
+    m->can[G.csel].p[1] += h - h0;
+    cans_changed("Moved", msg, msgn);
 }
 
 static void can_new(int type, char *msg, size_t msgn)   /* start adding them (-1: stop) */
@@ -3655,6 +3689,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (sscanf(tok, "csel %d", &k) == 1) can_pick(k);      /* m51 */
         else if (sscanf(tok, "cmove %f %f %f", &a, &b2, &c) == 3) { const float dv[3] = { a, b2, c }; can_edit(dv, -1, 0, msg, msgn); }
         else if (sscanf(tok, "ctype %d", &k) == 1) can_edit(NULL, k, 0, msg, msgn);
+        else if (sscanf(tok, "cup %f", &a) == 1) G.cup = a;
         else if (!strncmp(tok, "cdel", 4)) can_edit(NULL, -1, 1, msg, msgn);
         else if (sscanf(tok, "cadd %d %f %f %f", &k, &a, &b2, &c) == 4) {
             can_new(k, msg, msgn);
@@ -4239,6 +4274,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_layout_row_dynamic(ctx, row - 4, 3);
             for (k = 0; k < 3; k++)
                 if (btn_on(ctx, nm[k], now == ty[k] || (k == 2 && now == JC_RED))) { if (G.cnew >= 0) can_new(ty[k], msg, msgn); else can_edit(NULL, ty[k], 0, msg, msgn); }
+            nk_layout_row_dynamic(ctx, row - 6, 1);
+            can_height_edit(ctx, msg, msgn);
             if (G.cnew >= 0) {
                 nk_layout_row_dynamic(ctx, row - 4, 1);
                 if (nk_button_label(ctx, "Done (Esc)")) can_new(-1, msg, msgn);
@@ -4622,6 +4659,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                         } else rail_raise(G.rsel, up);
                     }
                     if (KEYHIT(SDL_SCANCODE_DELETE)) { if (G.rpt >= 0) rail_delete_point(); else rail_delete(); }
+                }
+                if (cans_on() && (G.cgrab || G.cnew >= 0)) {    /* m52: while it's on the mouse */
+                    float *h = G.cgrab ? &G.cfrom : &G.cup;
+                    *h = fmaxf(*h + ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f), 0);
                 }
                 if (cans_on() && G.csel >= 0) {       /* m51 */
                     const float up[3] = { 0, ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f), 0 };
