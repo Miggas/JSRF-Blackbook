@@ -3129,12 +3129,12 @@ static int graf_begin(char *msg, size_t msgn)
     return 0;
 }
 
-static void graf_moved(char *msg, size_t msgn)
+static void graf_changed(const char *what, char *msg, size_t msgn)
 {
     const int others = jg_here(&G.graf, -1, G.gsel) - 1;
     char o[64] = "";
     if (others) snprintf(o, sizeof o, " only: not in the other%s yet", others == 1 ? "" : "s");
-    snprintf(msg, msgn, "Moved in mission %04d%s. Save to keep it.", G.misno[G.mis_sel], o);
+    snprintf(msg, msgn, "%s in mission %04d%s. Save to keep it.", what, G.misno[G.mis_sel], o);
     G.gdirty = 1; G.leave_ask = 0;
 }
 
@@ -3163,7 +3163,7 @@ static void graf_drop(char *msg, size_t msgn)
     if (G.ggrab == 1) { graf_ungrab(); return; }
     if (!G.ggrab) return;
     G.ggrab = 0;
-    graf_moved(msg, msgn);
+    graf_changed("Moved", msg, msgn);
     G.need = 1;
 }
 
@@ -3198,7 +3198,26 @@ static void graf_nudge(float deg, float up, char *msg, size_t msgn)
     jg_spot_turn(&G.gspot, deg);
     for (k = 0; k < 3; k++) G.gspot.at[k] += up * G.gspot.up[k];
     jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot, &G.s);
-    graf_moved(msg, msgn);
+    graf_changed("Moved", msg, msgn);
+}
+
+/* m49: the picked one made another size, where it is */
+static void graf_size(int type, char *msg, size_t msgn)
+{
+    char what[24];
+    int was;
+    graf_drop(msg, msgn);
+    if (G.gsel < 0 || G.graf.tag[G.gsel].type == type || graf_begin(msg, msgn)) return;
+    was = jg_was(&G.graf, graf_mis(), G.gsel);
+    if (jg_resize(&G.graf, G.gsel, G.gfrom, type, was, &G.s)) {
+        G.ggrab = 1;
+        graf_ungrab();
+        snprintf(msg, msgn, "It can't be size %s here: there's no wall to put it on.", jg_type[type]);
+        return;
+    }
+    graf_refresh();
+    snprintf(what, sizeof what, "Now size %s", jg_type[type]);
+    graf_changed(what, msg, msgn);
 }
 
 /* the picked one put where it is here in every mission that has it */
@@ -3212,7 +3231,7 @@ static void graf_everywhere(char *msg, size_t msgn)
     G.nundo++;
     jg_put(&G.graf, -1, G.gsel);
     graf_refresh();
-    snprintf(msg, msgn, "It's here in all %d missions that have it. Save to keep it.", jg_here(&G.graf, -1, G.gsel));
+    snprintf(msg, msgn, "It's like this in all %d missions that have it. Save to keep it.", jg_here(&G.graf, -1, G.gsel));
     G.gdirty = 1; G.leave_ask = 0;
 }
 
@@ -3221,12 +3240,12 @@ static int graf_save_one(int i, const char *dir)
 {
     char p[LPATH], rel[64], df[24];
     size_t sz = 0, dsz = 0;
-    uint8_t *b, *d = NULL, *was = NULL;       /* its files' bytes: the .bin, the .dat to write, as it was */
-    size_t wsz = 0;
+    uint8_t *old, *b = NULL, *d = NULL, *was = NULL;     /* its files' bytes: the .bin as it was, as it's to be; the .dat so */
+    size_t osz = 0, wsz = 0;
     int r;
     pjoin(p, dir, G.graf.mis[i].file);
-    b = (uint8_t *)read_file(p, &sz);
-    r = b ? jg_write(&G.graf, i, b, sz) : -1;
+    old = (uint8_t *)read_file(p, &osz);
+    r = old ? jg_write(&G.graf, i, old, osz, &b, &sz) : -1;
     if (r > 0 && jg_moved(&G.graf, i)) {        /* m46: the paint too, in its .dat */
         jg_paint_file(&G.graf, i, df, sizeof df);
         pjoin(p, dir, df);
@@ -3240,7 +3259,7 @@ static int graf_save_one(int i, const char *dir)
         if (was) { snprintf(rel, sizeof rel, "Mission/%s", df); s_saver(rel, was, wsz, s_saver_u); }
     }
     if (r >= 0) jg_written(&G.graf, i);
-    free(b); free(d); free(was);
+    free(old); free(b); free(d); free(was);
     return r;
 }
 
@@ -3366,9 +3385,10 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             G.gsel = k;
             if (!graf_begin(msg, msgn)) {
                 G.gspot.at[0] += a; G.gspot.at[1] += b2; G.gspot.at[2] += c;
-                jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot, &G.s); graf_moved(msg, msgn);
+                jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot, &G.s); graf_changed("Moved", msg, msgn);
             }
         }
+        else if (sscanf(tok, "gsize %d", &k) == 1) graf_size(k, msg, msgn);     /* m49: the picked one */
         else if (sscanf(tok, "gturn %f", &a) == 1) graf_nudge(a, 0, msg, msgn);
         else if (sscanf(tok, "gup %f", &a) == 1) graf_nudge(0, a, msg, msgn);
         else if (!strncmp(tok, "gall", 4)) graf_everywhere(msg, msgn);
@@ -3895,8 +3915,18 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_label(ctx, graf_text(g, t, sizeof t), NK_TEXT_LEFT);
             if (G.ghere[G.gsel] != JG_SPRAY)            /* m44 */
                 nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Doesn't appear in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
-            if (G.graf.tag[g].moved && G.graf.tag[g].found < GRAF_LIES)     /* m46 */
-                nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(255, 110, 90), G.graf.tag[g].type < 5 ? "%d%% of it has no wall to be on" : "%d%% of it isn't on the ground", (int)(100.5f - 100 * G.graf.tag[g].found));
+            if (G.graf.tag[g].type < 5) {               /* m49 */
+                int k;
+                nk_layout_row_dynamic(ctx, row - 4, 5);
+                for (k = 0; k < 5; k++) if (btn_on(ctx, jg_type[k], G.gsel >= 0 && G.graf.tag[G.gsel].type == k)) graf_size(k, msg, msgn);
+            }
+            {   /* m46: always a row, so that the buttons don't move under the mouse */
+                const JTag *t2 = &G.graf.tag[G.gsel >= 0 ? G.gsel : g];
+                nk_layout_row_dynamic(ctx, row - 8, 1);
+                if (t2->moved && t2->found < GRAF_LIES)
+                    nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(255, 110, 90), t2->type < 5 ? "%d%% of it has no wall to be on" : "%d%% of it isn't on the ground", (int)(100.5f - 100 * t2->found));
+                else nk_label_colored(ctx, t2->type < 5 ? "All of it is on a wall" : "On the ground", NK_TEXT_LEFT, dim);
+            }
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (btn_on(ctx, G.ggrab ? "Click to drop it" : "Move (G)", G.ggrab)) graf_grab(msg, msgn);
             if (nk_button_label(ctx, "Deselect (Esc)")) { graf_drop(msg, msgn); G.gsel = -1; G.need = 1; }
@@ -3905,9 +3935,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_layout_row_dynamic(ctx, row - 4, 1);
             if (nm > 1 && G.gsel >= 0) {                /* always a row: a second click mustn't fall on Remove */
                 if (!G.ggrab && jg_placed(&G.graf, G.gsel) < nm) {
-                    snprintf(t, sizeof t, "Put it here in all %d missions", nm);
+                    snprintf(t, sizeof t, "Do the same in all %d missions", nm);
                     if (nk_button_label(ctx, t)) graf_everywhere(msg, msgn);
-                } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, dim, G.ggrab ? "Right click puts it back" : "In the same place in all %d missions", nm);
+                } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, dim, G.ggrab ? "Right click puts it back" : "The same in all %d missions", nm);
             }
             snprintf(t, sizeof t, nm > 1 ? "Remove from mission %04d (Del)" : "Remove (Del)", G.misno[G.mis_sel]);
             if (nk_button_label(ctx, t)) graf_remove(g, 0, msg, msgn);

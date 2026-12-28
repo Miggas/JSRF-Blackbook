@@ -6,7 +6,8 @@
  * sets of their own: here each is kept once, with the missions it's in.
  * m46: one moved (jgplace.h) is another JTag: its missions' entries say which
  * of the two they have, so undoing it, or saving it undone, gives the game's
- * own bytes again. */
+ * own bytes again. m49: its size too: one with more marks than it had has
+ * them at the end of its mission's file, which grows by them. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -32,11 +33,14 @@ typedef struct {
     uint8_t moved;          /* since the files were read (jg_copy) */
     uint8_t *model; uint32_t nmodel;    /* m47: its paint's shape, as the .dat has it (after the matrix) */
     JGSpot spot; uint8_t placed; float found;   /* m47: where jg_place put it, how much of its size has paint there */
+    float ss;               /* m49: an SS's height when it was given that size (0: as its paint shows) */
 } JTag;
 
 typedef struct {
     char file[24];
     int no, set;
+    size_t size0, size;     /* m49: its file's as read, and now */
+    size_t next;            /* what jg_write made of it */
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; } *list;    /* its entries as read, and how many it has now */
     struct JGEnt {
@@ -46,6 +50,7 @@ typedef struct {
         uint8_t gone;       /* removed (m43: in this mission) */
         uint8_t *rec; uint32_t nrec;        /* m47: its paint's record in the .dat, from before the first change to it */
         int tag0;           /* the one it was read as */
+        uint32_t marks0; int nmarks0;       /* m49: where its marks were read, how many fit there */
     } *ent; int nent;
     int need;               /* its script waits for this many sprayed (0: none) ... */
     uint32_t spawned;       /* ... among these lists: those its script brings out (a bit each) */
@@ -65,7 +70,8 @@ int  jg_paint_wanted(const JGraf *g, int m);        /* m46: whether mission m ha
 /* mission m: its number in JGraf.mis; -1: every mission */
 int  jg_here(const JGraf *g, int m, int tag);       /* how many of them have it, wherever it is there */
 int  jg_placed(const JGraf *g, int tag);            /* m46: how many have it just where this one is */
-int  jg_same(const JGraf *g, int a, int b);         /* m46: the same graffiti, moved or not */
+int  jg_was(const JGraf *g, int m, int tag);         /* m49: the one mission m had when it was read, or -1 */
+int  jg_same(const JGraf *g, int a, int b);         /* m46: the same graffiti, moved or not, of any size */
 /* m44: what mission m does with it: the file lists every graffiti of the stage, its script picks the lists it uses */
 enum { JG_NOT, JG_UNUSED, JG_LOCKED, JG_SPRAY };    /* not in it; listed, never brought out; its paint shown; to be sprayed */
 int  jg_use(const JGraf *g, int m, int tag);
@@ -80,9 +86,10 @@ int  jg_gone(const JGraf *g, int m);                /* how many were removed sin
 typedef struct { int tag; uint8_t gone; } JGWas;
 JGWas *jg_state(const JGraf *g);                    /* what's removed and what's where, to be put back with jg_set_state (malloc'd) */
 void jg_set_state(JGraf *g, const JGWas *st);
-/* mission m's file (b, n) with the lists as they are now: removed ones after each list's end, so the
- * file keeps its size and the same ones back give the same file. 1 changed, 0 the same, -1 not as read */
-int  jg_write(const JGraf *g, int m, uint8_t *b, size_t n);
+/* mission m's file (b, n) with its graffiti as they are now, a new one in *out, *outn (malloc'd): removed ones after each
+ * list's end, more marks than there were at the file's; the same ones back give the same file. 1 changed, 0 the same,
+ * -1 not as read (no file then) */
+int  jg_write(JGraf *g, int m, const uint8_t *b, size_t n, uint8_t **out, size_t *outn);
 void jg_paint_place(JTag *t);                       /* m47: t's paint in the world again, from its shape and matrix */
 /* m46: the same for its .dat, which only the moved ones change (m47: a new file in *out, *outn, malloc'd: a paint cut
  * again is of another size); jg_moved: whether it has any to write */

@@ -214,6 +214,44 @@ void jg_place(JGraf *g, int to, int from, const JGSpot *s, const JStage *st)
     t->found = got >= 0 ? got : jg_lies(g, to, st, JG_OFF + 0.15f);
 }
 
+int jg_resize(JGraf *g, int to, int from, int type, int like, const JStage *st)
+{
+    static const int marks[5] = { 1, 1, 3, 6, 10 };
+    const JTag *o = &g->tag[from], *l = like >= 0 && g->tag[like].type == type ? &g->tag[like] : NULL;
+    JTag *t = &g->tag[to];
+    JGSpot s;
+    float f[3][3], z[3], up[3], big[3] = { 1, 1, 1 }, w, h, *geo, got;
+    const int rest = o->ngeo - 39 - 42 * o->marks;      /* its outline, second box and matrix */
+    int k, i;
+    if (type < 0 || type > 4 || o->type > 4 || jg_spot(g, from, &s)) return -1;
+    if (l) for (i = 0; i < 3; i++) big[i] = sqrtf(dot(l->mat + 4 * i, l->mat + 4 * i));
+    if (!(geo = (float *)calloc((size_t)(39 + 42 * marks[type] + rest), sizeof(float)))) return -1;
+    memcpy(geo + 39 + 42 * marks[type], o->geo + 39 + 42 * o->marks, sizeof(float) * (size_t)rest);
+    free(t->geo);
+    t->geo = geo;
+    t->ngeo = 39 + 42 * marks[type] + rest;
+    t->marks = marks[type];
+    t->type = type;
+    t->ss = type ? 0 : l && !jg_size(l, &w, &h) ? h : 16;
+    if (jg_size(t, &w, &h)) return -1;
+    /* its matrix: the way it faced, its middle where it was */
+    memcpy(z, o->mat + 8, 12);
+    norm(z);
+    flatten(o->mat + 4, z, up);
+    axes(z, up, f);
+    for (i = 0; i < 3; i++) {
+        for (k = 0; k < 3; k++) t->mat[4 * i + k] = big[i] * f[i][k];
+        t->mat[12 + i] = s.at[i] + 5 * f[2][i] - h / 2 * big[1] * f[1][i];
+    }
+    if (t->has & 1) for (k = 0; k < 3; k++) geo[39 + 42 * t->marks + 15 + k] = 2 * w * h * big[0] * big[1] * f[2][k];  /* the outline's way: as long as the size is wide, times high */
+    t->spot = s;
+    t->placed = 1;
+    if ((got = jg_cut(t, st, &s)) < 0) return -1;
+    t->found = got;
+    jg_marks(t, st);
+    return 0;
+}
+
 /* how far along n from p to the triangle v, either way (or 1e30) */
 static float reach(const float p[3], const float n[3], const float *v[3])
 {

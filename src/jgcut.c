@@ -45,8 +45,8 @@ static int layout_of(const JTag *t, struct Layout *l)
     if (t->type < 0 || t->type > 4 || !t->model) return -1;
     *l = layout[t->type];
     if (!t->type) {                             /* which SS: by how much of the texture goes by in its height */
-        const uint8_t *v = t->model + u32(t->model + 0x94);
-        const uint32_t n = u32(t->model + 0x98);
+        const uint8_t *v = t->ss > 0 ? NULL : t->model + u32(t->model + 0x94);
+        const uint32_t n = t->ss > 0 ? 0 : u32(t->model + 0x98);
         uint32_t i;
         float lo = 1e30f, hi = -1e30f, vlo = 0, vhi = 0;
         for (i = 0; i < n; i++, v += VERTEX) {
@@ -54,7 +54,7 @@ static int layout_of(const JTag *t, struct Layout *l)
             if (y < lo) { lo = y; vlo = c; }
             if (y > hi) { hi = y; vhi = c; }
         }
-        if (vlo - vhi > 1e-4f && (hi - lo) * 0.125f / (vlo - vhi) > 13) { l->w = 8; l->h = 16; }
+        if (t->ss > 13 || (vlo - vhi > 1e-4f && (hi - lo) * 0.125f / (vlo - vhi) > 13)) { l->w = 8; l->h = 16; }
     }
     return 0;
 }
