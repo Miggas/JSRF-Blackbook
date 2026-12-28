@@ -211,6 +211,7 @@ static int add_prop(JStage *s, Build *b, const Model *m, const float *r, float *
         free(me.p); free(me.n); free(me.t); free(me.ix); free(me.tmat); free(me.bi); free(me.bw); free(me.bonepos);
         return -1;
     }
+    for (i = 0; i < me.nv; i++) me.p[i * 3] = -me.p[i * 3];     /* m53: as in the file, like the stage's: jm_parse_mdlb mirrors x for the model view */
     {
         float *p = (float *)arr_add(&b->p, (size_t)me.nv), *t = (float *)arr_add(&b->uv, (size_t)me.nv);
         uint32_t *c = (uint32_t *)arr_add(&b->col, (size_t)me.nv);
