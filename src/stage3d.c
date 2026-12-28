@@ -23,6 +23,7 @@
 #include "jcans.h"
 #include "jsouls.h"
 #include "jspawns.h"
+#include "jthings.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
@@ -87,6 +88,7 @@ static struct {
         void *cans;                            /* m51: the cans as they were: the same */
         void *souls;                           /* m54: the graffiti souls: the same */
         void *spots;                           /* m56: the spawns: the same */
+        void *things;                          /* m57: the exits, areas, cars and crowd: the same */
     } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
     int *pset, npset, cpset;               /* ... the pieces picked together */
@@ -116,6 +118,9 @@ static struct {
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
+    JThings things;                        /* m57: their exits, fall-out areas, parked cars and crowd */
+    int tsel, tpt, tgrab;                  /* the one picked (-1), a point of it (-1 all); it follows the mouse (2 once moved) */
+    int tlevel; float tup;                 /* it goes level, there being no ground under it; its height over the ground */
     JSpots spots;                          /* m56: their spawns, and where falling out puts you back */
     int qsel, qend, qgrab;                 /* the one picked (-1), its place or where it skates to (1); it follows the mouse (2 once moved) */
     float qup;                             /* its height over the ground while it does */
@@ -170,7 +175,7 @@ static void brush_reset(void)                   /* the triangles or their types 
 }
 static void pset_clear(void);
 static void rail_pick(int r);
-static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); }
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); jthing_state_free(u->things); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -282,7 +287,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jcan_free(&G.cans); jspot_free(&G.spots); G.qsel = -1; G.qgrab = 0; jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
+        jcan_free(&G.cans); jthing_free(&G.things); G.tgrab = 0; jspot_free(&G.spots); G.qsel = G.tsel = -1; G.qgrab = 0; jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
         jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.ggrab = G.gnew = G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
@@ -790,6 +795,7 @@ static void mis_load(void)
         if (!f) continue;
         if (fread(hd, 1, 4, f) != 4) { fclose(f); continue; }
         fclose(f);
+        jthing_stage(&G.things, atoi(m.names[i] + 4), (hd[2] | hd[3] << 8) * 10 + (hd[0] | hd[1] << 8));     /* m57: for where exits lead */
         if ((hd[0] | hd[1] << 8) != minor || (hd[2] | hd[3] << 8) != major) continue;
         b = read_file(fp, &n);
         if (!b) continue;
@@ -807,7 +813,8 @@ static void mis_load(void)
                 const int gr = jp_mission_group(G.misno[G.nmis - 1]);
                 if (nf) G.mfile = nf;
                 if (!nf || jcan_mission_add(&G.cans, gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n) || jsoul_mission_add(&G.souls, (const uint8_t *)b, n)
-                    || jspot_mission_add(&G.spots, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
+                    || jspot_mission_add(&G.spots, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)
+                    || jthing_mission_add(&G.things, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
                 snprintf(nf[G.nmis - 1].file, sizeof nf->file, "%s", m.names[i]);
                 nf[G.nmis - 1].size0 = nf[G.nmis - 1].size = n;
             }
@@ -968,6 +975,25 @@ static int graf_nowhere(void) { return G.gnew && G.ggrab == 1; }     /* m50: the
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
 static int can_height(const float p[3], float *h);
+static void things_draw(const float f[3], const float r[3], const float u[3], int thick);
+static const uint8_t thing_col[JT_KINDS][3] = { { 255, 60, 60 }, { 190, 90, 255 }, { 70, 170, 255 }, { 255, 110, 210 } };
+
+/* m57: is thing k (of the mission's set) shown; the picked one */
+static int thing_shown(int k)
+{
+    const JTSet *s;
+    if (!G.showmis || G.brush || G.draw || G.mis_sel < 0 || G.mis_sel >= G.things.nmis) return 0;
+    s = G.things.mis[G.mis_sel].now;
+    if (k < 0 || k >= s->n) return 0;
+    switch (s->t[k].kind) {
+    case JT_EXIT: return G.showexit;
+    case JT_FALL: return G.showwarp;
+    case JT_CAR: return G.showparked;
+    default: return G.showped;
+    }
+}
+static JThing *thing_here(void) { return thing_shown(G.tsel) ? &G.things.mis[G.mis_sel].now->t[G.tsel] : NULL; }
+
 /* m56: is spawn k (in the mission's list) shown; the picked one */
 static int spot_shown(int k)
 {
@@ -1116,6 +1142,22 @@ static void render(void)
                     emit(c, NULL, cl[0], cl[1], cl[2], 2, G.ggrab ? ID_KEEP : ID_OF(ID_GRAF, i));
                 }
             }
+        for (i = 0; G.mis_sel >= 0 && G.mis_sel < G.things.nmis && i < G.things.mis[G.mis_sel].now->n; i++) {   /* m57: exits and fall-out areas, seen through */
+            const JTSet *ts = G.things.mis[G.mis_sel].now;
+            const uint8_t *cl = i == G.tsel ? s_white : thing_col[ts->t[i].kind];
+            int k, q;
+            if (ts->t[i].kind > JT_FALL || !thing_shown(i)) continue;
+            for (k = 0; k < 2; k++) {
+                const float *p = ts->p + 3 * (size_t)ts->t[i].at;
+                CV c[3];
+                float cp[9], v[9];
+                memcpy(v, p, 12); memcpy(v + 3, p + 3 * (k + 1), 24);
+                to_cam(v, 3, cp, f, r, u);
+                for (q = 0; q < 3; q++) { c[q].x = cp[3 * q]; c[q].y = cp[3 * q + 1]; c[q].z = cp[3 * q + 2]; c[q].u = c[q].v = 0; }
+                if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
+                emit(c, NULL, cl[0], cl[1], cl[2], 2, ID_KEEP);
+            }
+        }
     }
     G.shadow_on_surf = G.shadows && G.s.nshadow && G.sb;
     /* the triangles, a band of rows a thread (the laid-over ones last in each) */
@@ -1166,17 +1208,9 @@ static void render(void)
     }
     if (G.showmis && G.msn && G.mis_sel >= 0 && G.mis_sel < G.nmis) {   /* m29s: the picked mission's data */
         const JMission *ms = &G.msn[G.mis_sel];
-        int k, q, j, thick = G.rw >= 900 ? 3 : 2;
+        int k, q, thick = G.rw >= 900 ? 3 : 2;
         float t[3], b2[3];
-        if (G.showped)                             /* the crowd's paths: pink */
-            for (k = 0; k < ms->ped.npath; k++) {
-                const JPath *pp = &ms->ped.path[k];
-                if (pp->n == 1) {
-                    memcpy(t, pp->p, 12); memcpy(b2, pp->p, 12); t[0] -= 3; b2[0] += 3;
-                    line3(t, b2, f, r, u, 255, 110, 210, thick);
-                }
-                for (q = 0; q + 1 < pp->n; q++) line3(pp->p + q * 3, pp->p + q * 3 + 3, f, r, u, 255, 110, 210, thick);
-            }
+        things_draw(f, r, u, thick);               /* m57 */
         if (G.showmarks)
             for (k = 0; k < G.spots.mis[G.mis_sel].n; k++) {    /* positions: spawns green (an arrow where they face), skate-to yellow */
                 const JSpot *e = &G.spots.mis[G.mis_sel].s[k];
@@ -1195,9 +1229,7 @@ static void render(void)
                     if (e->kind == SP_ENTER) line3(e->p, e->to, f, r, u, 255, 230, 40, 1);
                 }
             }
-        if (G.showexit) {                          /* exit planes red, teleporters orange */
-            for (k = 0; k < ms->nexit; k++)
-                for (q = 0; q < 4; q++) line3(ms->exitpl[k].c[q], ms->exitpl[k].c[(q + 1) & 3], f, r, u, 255, 60, 60, thick);
+        if (G.showexit) {                          /* teleporters orange */
             for (k = 0; k < ms->ntp; k++)
                 for (q = 0; q < 4; q++) line3(ms->tp[k].c[q], ms->tp[k].c[(q + 1) & 3], f, r, u, 255, 150, 40, thick);
         }
@@ -1215,14 +1247,6 @@ static void render(void)
                     memcpy(b2, to, 12); b2[1] += 2;
                     memcpy(t2, b2, 12); t2[0] += 18 * sinf(a); t2[2] += 18 * cosf(a);
                     line3(b2, t2, f, r, u, 190, 90, 255, thick + 1);
-                }
-                for (j = 0; j < w->npl; j++) {
-                    float c[3] = { 0, 0, 0 };
-                    for (q = 0; q < 4; q++) {
-                        line3(w->pl[j].c[q], w->pl[j].c[(q + 1) & 3], f, r, u, 190, 90, 255, thick);
-                        c[0] += w->pl[j].c[q][0] / 4; c[1] += w->pl[j].c[q][1] / 4; c[2] += w->pl[j].c[q][2] / 4;
-                    }
-                    line3(c, t, f, r, u, 190, 90, 255, 1);
                 }
             }
         if (spot_here()) {                         /* m56: the picked one: its end, and down to the ground */
@@ -1265,12 +1289,6 @@ static void render(void)
                         diamond(so->cam[1], 6.0f, f, r, u, cl);
                     }
                 }
-            }
-        if (G.showparked)                          /* parked cars: a blue cross */
-            for (k = 0; k < ms->ncar; k++) {
-                memcpy(t, ms->car[k].p, 12); memcpy(b2, ms->car[k].p, 12);
-                t[0] -= 10; b2[0] += 10; t[1] += 3; b2[1] += 3; line3(t, b2, f, r, u, 70, 170, 255, thick + 1);
-                t[0] += 10; b2[0] -= 10; t[2] -= 10; b2[2] += 10; line3(t, b2, f, r, u, 70, 170, 255, thick + 1);
             }
     }
     if (graf_on())                                  /* m42: the graffiti's arrows: a diamond where the game has its own */
@@ -1373,6 +1391,7 @@ static void graf_ungrab(void);
 static void can_ungrab(void);
 static void soul_ungrab(void);
 static void spot_ungrab(void);
+static void thing_ungrab(void);
 static int ed_undo(void)
 {
     struct Undo *u;
@@ -1381,12 +1400,18 @@ static int ed_undo(void)
     if (G.cgrab) { can_ungrab(); return 1; }    /* m51 */
     if (G.ugrab) { soul_ungrab(); return 1; }   /* m54 */
     if (G.qgrab) { spot_ungrab(); return 1; }   /* m56 */
+    if (G.tgrab) { thing_ungrab(); return 1; }  /* m57 */
     if (!G.nundo) return 0;
     u = &G.undo[--G.nundo];
-    if (u->cans || u->souls || u->spots) {      /* m51, m54, m56: the cans, the souls or the spawns alone */
+    if (u->cans || u->souls || u->spots || u->things) {     /* m51, m54, m56, m57: one of these alone */
         if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
         else if (u->souls) jsoul_set_state(&G.souls, u->souls);
-        else jspot_set_state(&G.spots, u->spots);
+        else if (u->spots) jspot_set_state(&G.spots, u->spots);
+        else {
+            const int n0 = G.mis_sel >= 0 && G.mis_sel < G.things.nmis ? G.things.mis[G.mis_sel].now->n : 0;
+            jthing_set_state(&G.things, u->things);
+            if (thing_here() && G.things.mis[G.mis_sel].now->n == n0) { if (G.tpt >= thing_here()->n) G.tpt = -1; } else G.tsel = -1;     /* their numbers move when one is added or removed */
+        }
         undo_free(u);
         G.gdirty = 1;
         G.leave_ask = 0;
@@ -3132,7 +3157,8 @@ static void mis_pick(int k)                     /* mission k of the stage's show
     if (G.cgrab) can_ungrab();
     if (G.ugrab) soul_ungrab();
     if (G.qgrab) spot_ungrab();
-    G.csel = G.cnew = G.usel = G.qsel = -1;
+    if (G.tgrab) thing_ungrab();
+    G.csel = G.cnew = G.usel = G.qsel = G.tsel = -1;
     G.mis_sel = k;
     G.gsel = -1;
     graf_refresh();
@@ -3442,10 +3468,11 @@ static void can_pick(int i)                     /* -1: none; it alone */
     G.csel = i;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.usel = G.qsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = -1;
 }
 
 /* where a can goes for a point on a surface: `up` over the ground, or as far from a wall */
+static int s_on_wall;                           /* what can_place found last */
 static int can_place(float mx, float my, float up, float out[3])
 {
     const float *v[3];
@@ -3458,7 +3485,8 @@ static int can_place(float mx, float my, float up, float out[3])
     if (l < 1e-9f) return -1;
     if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0) l = -l;
     for (k = 0; k < 3; k++) n[k] /= l;
-    if (n[1] > 0.5f) { memcpy(out, at, 12); out[1] += up; }
+    s_on_wall = n[1] <= 0.5f;
+    if (!s_on_wall) { memcpy(out, at, 12); out[1] += up; }
     else for (k = 0; k < 3; k++) out[k] = at[k] + CAN_UP * n[k];
     return 0;
 }
@@ -3576,11 +3604,12 @@ static void can_new(int type, char *msg, size_t msgn)   /* start adding them (-1
     if (G.ggrab) graf_ungrab();
     if (G.ugrab) soul_ungrab();
     if (G.qgrab) spot_ungrab();
+    if (G.tgrab) thing_ungrab();
     if (type >= 0 && (!cans_on() || jcan_list(&G.cans, G.mis_sel) < 0)) {
         snprintf(msg, msgn, "This mission puts out no cans: none can be added.");
         type = -1;
     }
-    if (type >= 0) { can_pick(-1); G.gsel = G.usel = G.qsel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
+    if (type >= 0) { can_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
     G.cnew = type;
     G.cok = 0;
     G.need = 1;
@@ -3620,7 +3649,7 @@ static void soul_pick(int i)                    /* -1: none; it alone */
     G.usel = i;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.qsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.qsel = G.tsel = -1;
 }
 
 static int soul_snap(void)                      /* the souls as they are, before a change: 0, or -1 no memory */
@@ -3762,7 +3791,7 @@ static void spot_pick(int i, int end)           /* -1: none; it alone */
     G.qsel = i; G.qend = end;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.tsel = -1;
 }
 
 static int spot_snap(void)                      /* the spawns as they are, before a change: 0, or -1 no memory */
@@ -3851,6 +3880,376 @@ static void spot_look(void)                     /* the view behind it, the way i
     G.need = 1;
 }
 
+/* ---- m57: the mission's exits, fall-out areas, parked cars and crowd (jthings.h) ---- */
+
+/* a car's box: about what the game's are */
+static void car_corners(const JThing *t, const float *p, float deg, float c[8][3])
+{
+    const float a = deg * 3.14159265f / 180, tilt = (float)(int32_t)(t->rec[12] | t->rec[13] << 8 | t->rec[14] << 16 | (uint32_t)t->rec[15] << 24) * 3.14159265f / 32768;
+    const float up = -tanf(tilt);                /* half a turn more or less is the same */
+    int i;
+    for (i = 0; i < 8; i++) {
+        const float x = i & 1 ? 8.5f : -8.5f, z = i & 2 ? 18.5f : -18.5f, y = i & 4 ? 10.0f : 0;
+        c[i][0] = p[0] + x * cosf(a) + z * sinf(a);
+        c[i][1] = p[1] + y + z * up;
+        c[i][2] = p[2] - x * sinf(a) + z * cosf(a);
+    }
+}
+
+static void things_draw(const float f[3], const float r[3], const float u[3], int thick)
+{
+    const JTSet *s;
+    float a[3], b[3], h;
+    int i, k, q;
+    if (G.mis_sel < 0 || G.mis_sel >= G.things.nmis) return;
+    s = G.things.mis[G.mis_sel].now;
+    for (i = 0; i < s->n; i++) {
+        const JThing *t = &s->t[i];
+        const float *p = s->p + 3 * (size_t)t->at;
+        const int on = i == G.tsel;
+        const uint8_t *c = on ? s_white : thing_col[t->kind];
+        if (!thing_shown(i)) continue;
+        if (t->kind == JT_EXIT || t->kind == JT_FALL) {
+            for (k = 0; k < 4; k++) line3(p + 3 * k, p + 3 * ((k + 1) & 3), f, r, u, c[0], c[1], c[2], thick + on);
+            jthing_middle(&G.things, G.mis_sel, i, a);
+            if (t->kind == JT_EXIT) {           /* an arrow the way it has to be crossed */
+                jthing_exit_way(&G.things, G.mis_sel, i, b);
+                if (fabsf(b[1]) < 0.5f && !can_height(a, &h)) a[1] -= h - 12;       /* near the ground, to be seen */
+                for (k = 0; k < 3; k++) { a[k] -= 20 * b[k]; b[k] = a[k] + 40 * b[k]; }
+                line3(a, b, f, r, u, c[0], c[1], c[2], thick + 1);
+                diamond(b, 4.0f, f, r, u, c);
+            } else if (t->list < G.spots.mis[G.mis_sel].cnt[1]) {   /* to where it puts you back */
+                memcpy(b, G.spots.mis[G.mis_sel].s[G.spots.mis[G.mis_sel].cnt[0] + t->list].p, 12); b[1] += 30;
+                line3(a, b, f, r, u, c[0], c[1], c[2], 1);
+            }
+        } else if (t->kind == JT_CAR) {
+            static const uint8_t e[12][2] = { { 0, 1 }, { 2, 3 }, { 0, 2 }, { 1, 3 }, { 4, 5 }, { 6, 7 }, { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+            float v[8][3];
+            car_corners(t, p, jthing_dir(&G.things, G.mis_sel, i), v);
+            for (k = 0; k < 12; k++) line3(v[e[k][0]], v[e[k][1]], f, r, u, c[0], c[1], c[2], thick);
+            for (k = 0; k < 3; k++) { a[k] = (v[4][k] + v[5][k] + v[6][k] + v[7][k]) / 4; b[k] = (v[6][k] + v[7][k]) / 2; }
+            line3(a, b, f, r, u, c[0], c[1], c[2], thick + 1);     /* its front */
+        } else {
+            for (k = 0; k + 1 < t->n; k++) line3(p + 3 * k, p + 3 * k + 3, f, r, u, c[0], c[1], c[2], thick + on);
+            for (k = 0; k < (on ? t->n : 1); k++) {     /* somebody, where they start; the points of the picked one */
+                memcpy(a, p + 3 * k, 12); a[1] += 6;
+                line3(p + 3 * k, a, f, r, u, c[0], c[1], c[2], thick + 1);
+            }
+            if (on && t->n == 1) {
+                const float w = jthing_dir(&G.things, G.mis_sel, i) * 3.14159265f / 180;
+                memcpy(b, a, 12); b[0] += 8 * sinf(w); b[2] += 8 * cosf(w);
+                line3(a, b, f, r, u, c[0], c[1], c[2], thick + 1);
+            }
+        }
+        if (!on) continue;
+        for (k = 0; k < t->n && t->n > 1; k++) if (k != G.tpt) diamond(p + 3 * k, t->kind == JT_WALKER ? 1.5f : 4.0f, f, r, u, s_white);    /* what can be picked of it */
+        if (G.tpt >= 0) diamond(p + 3 * G.tpt, t->kind == JT_WALKER ? 3.0f : 7.0f, f, r, u, s_yellow);
+        if (t->kind != JT_FALL && t->n < 4) for (q = 0; q < t->n; q++)
+            if (!can_height(p + 3 * q, &h) && h > 0.5f) { memcpy(a, p + 3 * q, 12); a[1] -= h; line3(p + 3 * q, a, f, r, u, 255, 255, 255, 1); }
+    }
+}
+
+/* how far the mouse is from the line a to b, squared, in pixels, where it's seen; -1 nowhere */
+static float line_dist(const float a[3], const float b[3], int steps, float mx, float my)
+{
+    float x0 = 0, y0 = 0, best = -1;
+    int i, k, had = 0;
+    for (i = 0; i <= steps; i++) {
+        float p[3], x, y;
+        for (k = 0; k < 3; k++) p[k] = a[k] + (b[k] - a[k]) * (float)i / (float)steps;
+        if (ed_screen(p, &x, &y) || post_dist(p, 0, mx, my) < 0) { had = 0; continue; }
+        if (had) {
+            const float dx = x - x0, dy = y - y0, l = dx * dx + dy * dy;
+            float w = l > 0 ? ((mx - x0) * dx + (my - y0) * dy) / l : 0, d;
+            w = w < 0 ? 0 : w > 1 ? 1 : w;
+            d = (x0 + w * dx - mx) * (x0 + w * dx - mx) + (y0 + w * dy - my) * (y0 + w * dy - my);
+            if (best < 0 || d < best) best = d;
+        }
+        x0 = x; y0 = y; had = 1;
+    }
+    return best;
+}
+
+/* a point of the picked one under the mouse; -1 none */
+static int thing_point_at(float mx, float my)
+{
+    const JThing *t = thing_here();
+    float bd = 100, d;
+    int k, best = -1;
+    if (!t || t->n < 2) return -1;
+    for (k = 0; k < t->n; k++)
+        if ((d = post_dist(jthing_points(&G.things, G.mis_sel, G.tsel) + 3 * k, t->kind == JT_WALKER ? 6.0f : 0, mx, my)) >= 0 && d < bd) { bd = d; best = k; }
+    return best;
+}
+
+/* the one under the mouse: a car or somebody first, then lines, within 8 pixels; -1 none */
+static int thing_at(float mx, float my)
+{
+    const JTSet *s;
+    float bd = 144, d, c[3];
+    int i, k, best = -1;
+    if (G.mis_sel < 0 || G.mis_sel >= G.things.nmis) return -1;
+    s = G.things.mis[G.mis_sel].now;
+    for (i = 0; i < s->n; i++) {
+        const JThing *t = &s->t[i];
+        const float *p = s->p + 3 * (size_t)t->at;
+        if (!thing_shown(i) || t->kind < JT_CAR) continue;
+        if (t->kind == JT_CAR) {                /* anywhere on its box */
+            float v[8][3], x, y, x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            car_corners(t, p, jthing_dir(&G.things, G.mis_sel, i), v);
+            for (k = 0; k < 8 && !ed_screen(v[k], &x, &y); k++) { x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y); }
+            memcpy(c, p, 12); c[1] += 10;
+            if (k == 8 && mx > x0 && mx < x1 && my > y0 && my < y1 && post_dist(c, 0, mx, my) >= 0) d = 0; else d = post_dist(p, 10, mx, my);
+        } else d = post_dist(p, 6, mx, my);
+        if (d >= 0 && d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) return best;
+    for (bd = 64, i = 0; i < s->n; i++) {
+        const JThing *t = &s->t[i];
+        const float *p = s->p + 3 * (size_t)t->at;
+        const int area = t->kind == JT_EXIT || t->kind == JT_FALL;
+        if (!thing_shown(i) || t->kind == JT_CAR) continue;
+        for (k = 0; k < (area ? 4 : t->n - 1); k++)
+            if ((d = line_dist(p + 3 * k, p + 3 * (area ? (k + 1) & 3 : k + 1), area ? 64 : 8, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+        if (area) {                             /* or the middle */
+            jthing_middle(&G.things, G.mis_sel, i, c);
+            if ((d = post_dist(c, 0, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+            if (t->kind == JT_FALL && t->list < G.spots.mis[G.mis_sel].cnt[1]) {   /* or its line to where it puts you back: the area can be under a floor */
+                float to[3];
+                memcpy(to, G.spots.mis[G.mis_sel].s[G.spots.mis[G.mis_sel].cnt[0] + t->list].p, 12); to[1] += 30;
+                if ((d = line_dist(c, to, 64, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+            }
+        }
+    }
+    if (best >= 0) return best;
+    k = (int)(G.hover >> 28);                   /* or an area anywhere, if only the stage is behind it */
+    if (k != ID_STAGE && k != ID_SEE && k != ID_COLL && G.hover) return -1;
+    {
+        float f[3], r[3], u[3], ray[3], near = 1e9f;
+        const float foc = (float)G.th * 0.5f / tanf(0.6f);
+        const int px = (int)(mx * (float)G.rw / (float)G.tw), py = (int)(my * (float)G.rh / (float)G.th);
+        if (px < 0 || py < 0 || px >= G.rw || py >= G.rh) return -1;
+        basis(f, r, u);
+        for (k = 0; k < 3; k++) ray[k] = f[k] + r[k] * ((mx - (float)G.tw * 0.5f) / foc) - u[k] * ((my - (float)G.th * 0.5f) / foc);
+        for (i = 0; i < s->n; i++) {
+            const float *p = s->p + 3 * (size_t)s->t[i].at;
+            int j;
+            if (!thing_shown(i) || s->t[i].kind > JT_FALL) continue;
+            for (j = 0; j < 2; j++) {
+                const float *v1 = p + 3 * (j + 1), *v2 = v1 + 3;
+                float e1[3], e2[3], pv[3], tv[3], qv[3], det, x, y, z;      /* z: how far along the view, the ray being 1 long on it */
+                for (k = 0; k < 3; k++) { e1[k] = v1[k] - p[k]; e2[k] = v2[k] - p[k]; tv[k] = G.pos[k] - p[k]; }
+                pv[0] = ray[1] * e2[2] - ray[2] * e2[1]; pv[1] = ray[2] * e2[0] - ray[0] * e2[2]; pv[2] = ray[0] * e2[1] - ray[1] * e2[0];
+                det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+                if (fabsf(det) < 1e-9f) continue;
+                x = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+                qv[0] = tv[1] * e1[2] - tv[2] * e1[1]; qv[1] = tv[2] * e1[0] - tv[0] * e1[2]; qv[2] = tv[0] * e1[1] - tv[1] * e1[0];
+                y = (ray[0] * qv[0] + ray[1] * qv[1] + ray[2] * qv[2]) / det;
+                z = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+                if (x < 0 || y < 0 || x + y > 1 || z <= NEAR_Z || z >= near || 1 / z < G.zb[(size_t)py * G.rw + px]) continue;
+                near = z; best = i;
+            }
+        }
+    }
+    return best;
+}
+
+static void thing_pick(int i, int pt)           /* -1: none; it alone */
+{
+    G.tsel = i; G.tpt = pt;
+    G.need = 1;
+    if (i < 0) return;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.qsel = -1;
+}
+
+static int thing_snap(void)                     /* the things as they are, before a change: 0, or -1 no memory */
+{
+    struct Undo *u = undo_new();
+    if (!(u->things = jthing_state(&G.things))) return -1;
+    G.nundo++;
+    return 0;
+}
+
+static void thing_changed(const char *what, int kind, char *msg, size_t msgn)
+{
+    snprintf(msg, msgn, "%s in mission %04d%s. Save to keep it.", what, G.misno[G.mis_sel], jthing_alike(&G.things, G.mis_sel, kind) > 1 ? " only" : "");
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+/* what's held of it: a point, a car, where somebody starts, an area's middle */
+static void thing_anchor(float out[3])
+{
+    const JThing *t = thing_here();
+    const float *p = jthing_points(&G.things, G.mis_sel, G.tsel);
+    if (G.tpt >= 0) memcpy(out, p + 3 * G.tpt, 12);
+    else if (t->kind == JT_EXIT || t->kind == JT_FALL) jthing_middle(&G.things, G.mis_sel, G.tsel, out);
+    else memcpy(out, p, 12);
+}
+
+static void thing_hold(void)                    /* it follows the mouse from here on */
+{
+    const JThing *t = thing_here();
+    float a[3];
+    thing_anchor(a);
+    G.tgrab = 1;
+    G.tlevel = can_height(a, &G.tup) || (t->kind == JT_FALL);
+    if (t->kind == JT_EXIT && G.tpt >= 0) G.tlevel = 0;     /* a corner of an exit can be under the ground: it goes along it all the same */
+}
+
+static void thing_grab(void)
+{
+    if (!thing_here() || G.tgrab || thing_snap()) return;
+    thing_hold();
+}
+
+static void thing_ungrab(void)                  /* back where it was; a new one goes */
+{
+    int n0;
+    if (!G.tgrab) return;
+    n0 = G.things.mis[G.mis_sel].now->n;
+    G.tgrab = 0;
+    if (G.nundo && G.undo[G.nundo - 1].things) { jthing_set_state(&G.things, G.undo[G.nundo - 1].things); undo_free(&G.undo[--G.nundo]); }
+    if (G.things.mis[G.mis_sel].now->n != n0) G.tsel = -1;
+    G.need = 1;
+}
+
+/* a car lies on the ground's slope, if it's even there */
+static void car_settle(void)
+{
+    const float *p = jthing_points(&G.things, G.mis_sel, G.tsel);
+    static const float at[4][2] = { { 3, 0 }, { -3, 0 }, { 0, 3 }, { 0, -3 } };
+    float h[4], h0, up[3] = { 0, 1, 0 };
+    int k, even = !can_height(p, &h0);
+    for (k = 0; k < 4 && even; k++) {
+        const float q[3] = { p[0] + at[k][0], p[1] + 2, p[2] + at[k][1] };
+        even = !can_height(q, &h[k]);
+    }
+    if (even && fabsf(h[0] + h[1] - 2 * h0 - 4) < 0.5f && fabsf(h[2] + h[3] - 2 * h0 - 4) < 0.5f) { up[0] = (h[0] - h[1]) / 6; up[2] = (h[2] - h[3]) / 6; }
+    if (up[0] * up[0] + up[2] * up[2] < 1) jthing_slope(&G.things, G.mis_sel, G.tsel, up);
+}
+
+static void thing_drop(char *msg, size_t msgn)
+{
+    const JThing *t = thing_here();
+    int k;
+    if (G.tgrab == 1 || !t) { thing_ungrab(); return; }
+    if (!G.tgrab) return;
+    G.tgrab = 0;
+    if (t->kind == JT_CAR) car_settle();
+    if (t->kind == JT_WALKER && G.tpt < 0)      /* each of their points on the ground there */
+        for (k = 1; k < t->n; k++) {
+            const float *p = jthing_points(&G.things, G.mis_sel, G.tsel) + 3 * k, q[3] = { p[0], p[1] + 30, p[2] };
+            float d[3] = { 0, 0, 0 }, h;
+            if (!can_height(q, &h) && h < 130) { d[1] = 30 - h + G.tup; jthing_move(&G.things, G.mis_sel, G.tsel, k, d); t = thing_here(); }
+        }
+    thing_changed(G.tpt >= 0 ? (t->kind == JT_WALKER ? "Point moved" : "Corner moved") : "Moved", t->kind, msg, msgn);
+}
+
+static void thing_follow(float mx, float my)    /* along the surfaces under the mouse, or level where there are none */
+{
+    JThing *t = thing_here();
+    float a[3], p[3], d[3];
+    int k;
+    if (!t) { thing_ungrab(); return; }
+    thing_anchor(a);
+    if (G.tlevel) {
+        if (ed_ray_y(mx, my, a[1], p) || hypotf(p[0] - G.pos[0], p[2] - G.pos[2]) > 20000) return;     /* the horizon: too far to mean it */
+    } else if (can_place(mx, my, G.tup, p) || s_on_wall) return;
+    for (k = 0; k < 3; k++) d[k] = p[k] - a[k];
+    if (t->kind == JT_EXIT && G.tpt >= 0) {     /* the corner over or under it goes along */
+        const float *c = jthing_points(&G.things, G.mis_sel, G.tsel);
+        int with = -1;
+        float bd = 400;
+        d[1] = 0;
+        for (k = 0; k < 4; k++) {
+            const float q = hypotf(c[3 * k] - a[0], c[3 * k + 2] - a[2]);
+            if (k != G.tpt && q < 20 && q < bd) { bd = q; with = k; }
+        }
+        if (with >= 0 && (d[0] != 0 || d[2] != 0)) jthing_move(&G.things, G.mis_sel, G.tsel, with, d);
+    }
+    if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
+    jthing_move(&G.things, G.mis_sel, G.tsel, G.tpt, d);
+    G.tgrab = 2;
+    G.need = 1;
+}
+
+static void thing_edit(float up, float deg, char *msg, size_t msgn)     /* the picked one raised, or turned */
+{
+    const float d[3] = { 0, up, 0 };
+    if (!thing_here()) return;
+    thing_drop(msg, msgn);
+    if (!thing_here() || thing_snap()) return;
+    if (deg != 0) jthing_turn(&G.things, G.mis_sel, G.tsel, deg);
+    else jthing_move(&G.things, G.mis_sel, G.tsel, G.tpt, d);
+    thing_changed(deg != 0 ? "Turned" : "Moved", thing_here()->kind, msg, msgn);
+}
+
+static void thing_del(char *msg, size_t msgn)   /* the picked one, or its picked point */
+{
+    const JThing *t = thing_here();
+    int kind;
+    if (!t) return;
+    if (G.tgrab) { thing_ungrab(); if (!(t = thing_here())) return; }
+    kind = t->kind;
+    if (kind == JT_EXIT) { snprintf(msg, msgn, "An exit can't be removed: the game goes by their numbers. It can be made small, or moved out of the way."); return; }
+    if (thing_snap()) return;
+    if (kind == JT_WALKER && G.tpt >= 0 && t->n > 1) {
+        jthing_point_del(&G.things, G.mis_sel, G.tsel, G.tpt);
+        G.tpt = -1;
+        thing_changed("Point removed", kind, msg, msgn);
+        return;
+    }
+    jthing_del(&G.things, G.mis_sel, G.tsel);
+    G.tsel = -1;
+    thing_changed("Removed", kind, msg, msgn);
+}
+
+static void thing_more(char *msg, size_t msgn)  /* another like it, on the mouse */
+{
+    int i;
+    if (!thing_here() || thing_here()->kind == JT_EXIT) return;
+    thing_drop(msg, msgn);
+    if (!thing_here() || thing_snap()) return;
+    if ((i = jthing_copy(&G.things, G.mis_sel, G.tsel)) < 0) return;
+    thing_pick(i, -1);
+    thing_hold();
+    snprintf(msg, msgn, "Click where it goes.");
+}
+
+static void thing_new(int kind, char *msg, size_t msgn)     /* a new car or somebody, on the mouse */
+{
+    const float at[3] = { 0, -100000, 0 };      /* till it's over something */
+    int i;
+    if (thing_snap()) return;
+    if ((i = jthing_make(&G.things, G.mis_sel, kind, at)) < 0) {
+        undo_free(&G.undo[--G.nundo]);
+        snprintf(msg, msgn, kind == JT_CAR ? "This mission puts out no cars: none can be added." : "This mission puts out no crowd: nobody can be added.");
+        return;
+    }
+    thing_pick(i, -1);
+    G.tgrab = 1; G.tlevel = 0; G.tup = kind == JT_CAR ? 1.0f : 0;
+    snprintf(msg, msgn, "Click where it goes.");
+}
+
+static void thing_point_new(char *msg, size_t msgn)     /* one more on somebody's path, on the mouse */
+{
+    int k;
+    if (!thing_here() || thing_here()->kind != JT_WALKER || G.tgrab || thing_snap()) return;
+    if ((k = jthing_point_add(&G.things, G.mis_sel, G.tsel, G.tpt)) < 0) return;
+    G.tpt = k;
+    thing_hold();
+    snprintf(msg, msgn, "Click where the point goes.");
+}
+
+static void things_to_all(char *msg, size_t msgn)
+{
+    static const char *const what[JT_KINDS] = { "exits", "fall-out areas", "cars", "crowd" };
+    const JThing *t = thing_here();
+    if (!t || thing_snap()) return;
+    snprintf(msg, msgn, "The same %s in all %d missions. Save to keep it.", what[t->kind], jthing_to_all(&G.things, G.mis_sel, t->kind));
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
 /* mission i's files with what changed: 1 written, 0 nothing to, -1 couldn't: then neither was changed */
 static int mis_save_one(int i, const char *dir)
 {
@@ -3864,7 +4263,7 @@ static int mis_save_one(int i, const char *dir)
     old = (uint8_t *)read_file(p, &osz);
     if (old && osz == G.mfile[i].size && !jmf_open(&f, old, G.mfile[i].size0)
             && (g < 0 || !jg_write(&G.graf, g, old, osz, &f)) && !jcan_write(&G.cans, i, old, osz, &f) && !jsoul_write(&G.souls, i, old, osz, &f)
-            && !jspot_write(&G.spots, i, old, osz, &f))
+            && !jspot_write(&G.spots, i, old, osz, &f) && !jthing_write(&G.things, i, old, osz, &f))
         r = f.n != osz || memcmp(f.b, old, osz) != 0;
     if (r > 0 && g >= 0 && jg_moved(&G.graf, g)) {      /* m46: the paint too, in its .dat */
         int q;
@@ -3885,13 +4284,14 @@ static int mis_save_one(int i, const char *dir)
         G.mfile[i].size = f.n;
         if (g >= 0) jg_written(&G.graf, g);
         jcan_written(&G.cans, i);
+        jthing_written(&G.things, i);
     }
     free(old); free(d); free(was);
     jmf_free(&f);
     return r;
 }
 
-/* the missions whose graffiti, cans, souls or spawns changed written again. 0 done, else msg says what */
+/* the missions with anything of theirs changed written again. 0 done, else msg says what */
 static int mis_save(char *msg, size_t msgn)
 {
     char md[LPATH], dir[LPATH];
@@ -3922,6 +4322,7 @@ static int save_all(char *msg, size_t msgn)
     can_drop(gm, sizeof gm);
     soul_drop(gm, sizeof gm);
     spot_drop(gm, sizeof gm);
+    if (G.tgrab) thing_drop(gm, sizeof gm);
     g = G.gdirty;
     if (g) r = mis_save(gm, sizeof gm);
     if (G.dirty) {
@@ -3997,10 +4398,10 @@ static void graf_cut_test(int i)
 /* m28 (tests): edits by script: "move K dx dy dz; turn K deg; del K; copy K; undo; save" */
 void s3d_test_edit(const char *script, char *msg, size_t msgn)
 {
-    char buf[512], *tok, *save = NULL;
+    char buf[8192], *tok, *save = NULL;
     snprintf(buf, sizeof buf, "%s", script);
     for (tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
-        int k = -1, j;
+        int k = -1, j, k4;
         float a = 0, b2 = 0, c = 0, d = 0;
         while (*tok == ' ') tok++;
         if (sscanf(tok, "move %d %f %f %f", &k, &a, &b2, &c) == 4 && k >= 0 && k < G.s.nprop) {
@@ -4034,6 +4435,30 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             if (so) { soul_grab(); k = jsoul_place(so, &G.ufrom, at, &G.s); G.ugrab = 2; soul_drop(msg, msgn); printf("soul placed: %d, seen %d\n", k, jsoul_seen(so, &G.s)); }
         }
         else if (sscanf(tok, "uturn %f", &a) == 1) soul_edit(0, a, msg, msgn);
+        else if ((!strncmp(tok, "tsel", 4) || !strncmp(tok, "tnew", 4)) && G.mis_sel < 0) ;     /* no mission */
+        else if (sscanf(tok, "tsel %d %d %d", &j, &k, &k4) == 3) {  /* m57: the k-th of a kind, a point of it */
+            const JTSet *ts = G.things.mis[G.mis_sel].now;
+            int ti;
+            G.showwarp = G.showparked = G.showped = 1;
+            for (ti = 0; ti < ts->n && (ts->t[ti].kind != j || k--); ti++) ;
+            if (ti < ts->n) thing_pick(ti, k4 < ts->t[ti].n ? k4 : -1);
+        }
+        else if (sscanf(tok, "tmove %f %f %f", &a, &b2, &c) == 3) {
+            const float dv[3] = { a, b2, c };
+            if (thing_here() && !thing_snap()) { jthing_move(&G.things, G.mis_sel, G.tsel, G.tpt, dv); if (thing_here()->kind == JT_CAR) car_settle(); thing_changed("Moved", thing_here()->kind, msg, msgn); }
+        }
+        else if (sscanf(tok, "tturn %f", &a) == 1) thing_edit(0, a, msg, msgn);
+        else if (sscanf(tok, "tsize %d %f", &k, &a) == 2) { if (thing_here() && !thing_snap()) { jthing_size(&G.things, G.mis_sel, G.tsel, k, a); G.gdirty = 1; } }
+        else if (sscanf(tok, "ttype %d %d", &k, &j) == 2) { if (thing_here() && !thing_snap()) { jthing_set_type(&G.things, G.mis_sel, G.tsel, k, j); G.gdirty = 1; } }
+        else if (sscanf(tok, "tnew %d %f %f %f", &k, &a, &b2, &c) == 4) {
+            G.showparked = G.showped = 1;
+            thing_new(k, msg, msgn);
+            if (G.tgrab) { const float dv[3] = { a, b2 + 100000, c }; jthing_move(&G.things, G.mis_sel, G.tsel, -1, dv); G.tgrab = 2; thing_drop(msg, msgn); }
+        }
+        else if (!strncmp(tok, "tcopy", 5)) { thing_more(msg, msgn); if (G.tgrab) { const float dv[3] = { 30, 0, 30 }; jthing_move(&G.things, G.mis_sel, G.tsel, -1, dv); G.tgrab = 2; thing_drop(msg, msgn); } }
+        else if (!strncmp(tok, "tpoint", 6)) { thing_point_new(msg, msgn); if (G.tgrab) { G.tgrab = 2; thing_drop(msg, msgn); } }
+        else if (!strncmp(tok, "tdel", 4)) thing_del(msg, msgn);
+        else if (!strncmp(tok, "tall", 4)) things_to_all(msg, msgn);
         else if (sscanf(tok, "qsel %d %d", &k, &j) == 2) { G.showwarp = 1; spot_pick(k, j); }     /* m56 */
         else if (sscanf(tok, "qput %f %f %f", &a, &b2, &c) == 3) {
             const float at[3] = { a, b2, c };
@@ -4356,6 +4781,82 @@ static int btn_on(struct nk_context *ctx, const char *label, int on)
         nk_style_pop_style_item(ctx); nk_style_pop_style_item(ctx);
     }
     return r;
+}
+
+/* m57: the picked exit, area, car or walker */
+static float thing_field(struct nk_context *ctx, const char *label, float lo, float v, float hi, float step)
+{
+    float now = v < lo ? lo : v > hi ? hi : v;
+    const float was = now;
+    nk_property_float(ctx, label, lo, &now, hi, step, step / 5);
+    return now == was || G.tgrab ? v : now;
+}
+
+static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
+{
+    static const char *const all_of[JT_KINDS] = { "These exits", "These areas", "These cars", "This crowd" };
+    const struct nk_color dim = nk_rgb(150, 150, 160);
+    const JThing *t = thing_here();
+    const int kind = t->kind, n = t->n, all = jthing_alike(&G.things, G.mis_sel, kind), area = kind == JT_EXIT || kind == JT_FALL;
+    const int who = 5000000 + 8 * G.tsel;
+    char s[96];
+    float a[3], d, v, w;
+    int k, first = 0, q;
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    if (kind == JT_EXIT) {
+        nk_label(ctx, "Exit, or a line that acts", NK_TEXT_LEFT);
+        for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
+    } else if (kind == JT_FALL) nk_label(ctx, "Fall-out area", NK_TEXT_LEFT);
+    else if (kind == JT_CAR) nk_label(ctx, "Parked car", NK_TEXT_LEFT);
+    else if (n == 1) nk_label(ctx, "Somebody standing", NK_TEXT_LEFT);
+    else nk_labelf(ctx, NK_TEXT_LEFT, "Somebody walking, %d points", n);
+    if (n > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, G.tpt >= 0 ? (area ? "One corner picked" : "Point %d picked") : area ? "Click a corner to pick it" : "Click a point to pick it", G.tpt + 1);
+    thing_anchor(a);
+    if (kind == JT_FALL) {                      /* no ground under most: where it is */
+        v = thing_field(ctx, "#Y:", -100000, a[1], 100000, 1);
+        d = v - a[1];
+        if (d != 0) first = run_first(who);
+    } else d = height_field(ctx, G.tgrab && !G.tlevel ? &G.tup : NULL, a, who, &first);
+    if (d != 0 && !G.tgrab && !(first && thing_snap())) {
+        const float m[3] = { 0, d, 0 };
+        jthing_move(&G.things, G.mis_sel, G.tsel, G.tpt, m);
+        thing_changed("Moved", kind, msg, msgn);
+    }
+    if (kind == JT_CAR || (kind == JT_WALKER && n == 1)) {
+        w = jthing_dir(&G.things, G.mis_sel, G.tsel);
+        v = thing_field(ctx, "#Direction:", -360, w, 360, 5);
+        if (v != w && !(run_first(who + 1) && thing_snap())) { jthing_turn(&G.things, G.mis_sel, G.tsel, v - w); if (kind == JT_CAR) car_settle(); thing_changed("Turned", kind, msg, msgn); }
+    }
+    for (q = 0; q < 2 && area; q++) {
+        w = jthing_side(&G.things, G.mis_sel, G.tsel, q);
+        v = thing_field(ctx, q ? (kind == JT_EXIT ? "#Side 2:" : "#Length:") : kind == JT_EXIT ? "#Side 1:" : "#Width:", 1, w, 100000, 10);
+        if (v != w && !(run_first(who + 2 + q) && thing_snap())) { jthing_size(&G.things, G.mis_sel, G.tsel, q, v); thing_changed("Resized", kind, msg, msgn); }
+    }
+    for (q = 0; q < 2 && !area; q++) {          /* which car; who, and what they do */
+        const int is = jthing_type(&G.things, G.mis_sel, G.tsel, q), hi = kind == JT_CAR ? 11 : q ? 39 : 47;
+        int to = is;
+        if (kind == JT_CAR && (q || jthing_car_file(&G.things, G.mis_sel, G.tsel))) continue;       /* another file's cars: what it has isn't known */
+        nk_property_int(ctx, kind == JT_CAR ? "#Model:" : q ? "#Doing:" : "#Who:", 0, &to, hi, 1, 0.1f);
+        if (to == is || G.tgrab) continue;
+        if (kind == JT_WALKER && !q && to == 39) to += to > is ? 1 : -1;        /* the game has none of these */
+        if (kind == JT_WALKER && q && to > 31 && to < 36) to = to > is ? 36 : 31;
+        if (!(run_first(who + 4 + q) && thing_snap())) { jthing_set_type(&G.things, G.mis_sel, G.tsel, q, to); thing_changed("Changed", kind, msg, msgn); }
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (btn_on(ctx, G.tgrab ? "Click to drop it" : "Move (G)", G.tgrab)) thing_grab();
+    if (nk_button_label(ctx, "Deselect (Esc)")) { if (G.tgrab) thing_drop(msg, msgn); thing_pick(-1, -1); return; }
+    if (kind != JT_EXIT) {
+        if (nk_button_label(ctx, kind == JT_WALKER && G.tpt >= 0 ? "Cut point (Del)" : "Remove (Del)")) { thing_del(msg, msgn); return; }
+        if (nk_button_label(ctx, "More (Ctrl+D)")) { thing_more(msg, msgn); return; }
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (kind == JT_WALKER && nk_button_label(ctx, n == 1 ? "Make them walk" : "Add a point after it")) { thing_point_new(msg, msgn); return; }
+    if (all > 1) {
+        if (!G.tgrab && jthing_same(&G.things, G.mis_sel, kind) < all) {
+            snprintf(s, sizeof s, "%s in all %d missions", all_of[kind], all);
+            if (nk_button_label(ctx, s)) things_to_all(msg, msgn);
+        } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, dim, G.tgrab ? "Right click puts it back" : "The same in all %d missions", all);
+    }
 }
 
 /* m56: the picked spawn */
@@ -4734,6 +5235,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
 
         if (soul_here()) soul_panel(ctx, row, msg, msgn);   /* m54 */
         else if (spot_here()) spot_panel(ctx, row, msg, msgn);  /* m56 */
+        else if (thing_here()) thing_panel(ctx, row, msg, msgn);    /* m57 */
         if (cans_on() && (G.csel >= 0 || G.cnew >= 0)) {    /* m51 */
             static const int ty[3] = { JC_YELLOW, JC_BLUE, JC_RED2 };
             static const char *const nm[3] = { "Yellow", "Blue", "Red" };
@@ -4806,7 +5308,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
             if (nk_button_label(ctx, "Delete (Del)")) obj_delete();
             if (nk_button_label(ctx, "Deselect (Esc)")) obj_unpick();
-        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0 && !soul_here() && !spot_here()) {
+        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0 && !soul_here() && !spot_here() && !thing_here()) {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, graf_on() || cans_on() || souls_on() ? "Click anything to pick it" : "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
             if (graf_on() && graf_mis() >= 0) {         /* m50 */
@@ -4822,6 +5324,11 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (nk_button_label(ctx, "Yellow")) can_new(JC_YELLOW, msg, msgn);
                 if (nk_button_label(ctx, "Blue")) can_new(JC_BLUE, msg, msgn);
                 if (nk_button_label(ctx, "Red")) can_new(JC_RED2, msg, msgn);
+            }
+            if (G.showmis && G.mis_sel >= 0 && G.mis_sel < G.things.nmis && (G.showparked || G.showped)) {  /* m57 */
+                nk_layout_row_dynamic(ctx, row - 4, G.showparked + G.showped);
+                if (G.showparked && nk_button_label(ctx, "Add a car")) thing_new(JT_CAR, msg, msgn);
+                if (G.showped && nk_button_label(ctx, "Add somebody")) thing_new(JT_WALKER, msg, msgn);
             }
         }
 
@@ -4878,7 +5385,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                 }
                 ms = &G.msn[G.mis_sel];
-                snprintf(t, sizeof t, "Crowd paths, pink (%d)", ms->ped.npath);
+                snprintf(t, sizeof t, "The crowd, pink (%d)", jthing_count(&G.things, G.mis_sel, JT_WALKER));
                 check(ctx, t, &G.showped);
                 snprintf(t, sizeof t, "Spawns, green (%d)", G.spots.mis[G.mis_sel].cnt[0]);
                 check(ctx, t, &G.showmarks);
@@ -4890,7 +5397,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 check(ctx, t, &G.showpick);
                 snprintf(t, sizeof t, "Graffiti souls, white (%d)", ms->nsoul);
                 check(ctx, t, &G.showsoul);
-                snprintf(t, sizeof t, "Placed cars, blue (%d)", ms->ncar);
+                snprintf(t, sizeof t, "Parked cars, blue (%d)", jthing_count(&G.things, G.mis_sel, JT_CAR));
                 check(ctx, t, &G.showparked);
             }
             nk_tree_state_pop(ctx);
@@ -5132,6 +5639,16 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     if (KEYHIT(SDL_SCANCODE_DELETE)) { if (G.rpt >= 0) rail_delete_point(); else rail_delete(); }
                 }
+                if (thing_here()) {                   /* m57 */
+                    const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
+                    if (KEYHIT(SDL_SCANCODE_DELETE)) thing_del(msg, msgn);
+                    else if (ctrl && KEYHIT(SDL_SCANCODE_D)) thing_more(msg, msgn);
+                    else if (!ctrl && KEYHIT(SDL_SCANCODE_G)) thing_grab();
+                    else if (up != 0 && G.tgrab && !G.tlevel) G.tup += up;
+                    else if (up != 0 && !G.tgrab) thing_edit(up, 0, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_LEFTBRACKET) && !G.tgrab) thing_edit(0, shift ? -90.0f : -15.0f, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET) && !G.tgrab) thing_edit(0, shift ? 90.0f : 15.0f, msg, msgn);
+                }
                 if (spot_here()) {                    /* m56 */
                     const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
                     if (!ctrl && KEYHIT(SDL_SCANCODE_G)) spot_grab();
@@ -5193,6 +5710,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.usel >= 0) soul_pick(-1);
                     else if (G.qgrab) spot_ungrab();
                     else if (G.qsel >= 0) spot_pick(-1, 0);
+                    else if (G.tgrab) thing_ungrab();
+                    else if (G.tsel >= 0 && G.tpt >= 0) thing_pick(G.tsel, -1);
+                    else if (G.tsel >= 0) thing_pick(-1, -1);
                     else if (G.brush) brush_set(0);
                     else if (G.rpt >= 0) G.rpt = -1;
                     else if (G.rsel >= 0) rail_pick(-1);
@@ -5212,6 +5732,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                         obj_set(cur, yy);
                     }
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) { obj_ungrab(); G.need = 1; }
+                }
+                if (G.tgrab) {                        /* m57 */
+                    if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) thing_ungrab();
+                    else if (!G.need && !G.moving) thing_follow(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                 }
                 if (G.qgrab) {                        /* m56 */
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) spot_ungrab();
@@ -5241,6 +5765,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.cgrab) { if (!G.pmoved) can_drop(msg, msgn); }
                     else if (G.ugrab) { if (!G.pmoved) soul_drop(msg, msgn); }
                     else if (G.qgrab) { if (!G.pmoved) spot_drop(msg, msgn); }
+                    else if (G.tgrab) { if (!G.pmoved) thing_drop(msg, msgn); }
+                    else if (!G.pmoved && !shift && (qh = thing_point_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) >= 0) thing_pick(G.tsel, qh);      /* m57: a point of the picked one before all else */
                     else if (G.cnew >= 0) { if (!G.pmoved) can_put(msg, msgn); }
                     else if (G.draw) {                /* m29j: a point of the rail */
                         if (!G.pmoved && G.dok && G.dn < 512) {
@@ -5263,8 +5789,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (!G.pmoved && !shift && can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)     /* m51: a can before what's behind it */
                         can_pick(can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
                     else if (!G.pmoved && !shift && (qh = spot_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y, &qe)) >= 0) spot_pick(qh, qe);     /* m56 */
+                    else if (!G.pmoved && !shift && (qh = thing_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) >= 0) thing_pick(qh, -1);     /* m57 */
                     else if (!G.pmoved) {             /* a click: the prop or piece under it, or none */
-                        G.csel = G.usel = G.qsel = -1;
+                        G.csel = G.usel = G.qsel = G.tsel = -1;
                         uint32_t id = G.hover, l = id >> 28, ti = id & 0x0FFFFFFFu;
                         int pk = -1, rl = shift ? -1 : rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                         rail_pick(rl);                  /* m34: a rail before what it lies on */
@@ -5309,7 +5836,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
             }
-            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && !G.tgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
             if (G.brush && !G.press) brush_mark((G.hover >> 28) == ID_COLL ? (int)(G.hover & 0x0FFFFFFFu) : -1);   /* m38 */
             if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
