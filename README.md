@@ -82,7 +82,7 @@ What happens on a stage is in its missions, not in the stage. Pick one, by chapt
 - **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
 - **Remove** (Del).
 
-It keeps its shape, so it needs a flat place as big as it is: it's red while part of it isn't on a surface. One made for a corner or a curve only fits another like it. Put it where the player can get to: the box moves with it.
+Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Put it where the player can get to: the box moves with it.
 
 The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Put it here in all missions** and **Remove from all missions** do it for the whole story. A mission that waits for graffiti to be sprayed keeps at least one.
 

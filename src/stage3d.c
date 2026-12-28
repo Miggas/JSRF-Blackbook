@@ -100,7 +100,6 @@ static struct {
     int showgraf, gsel, gdirty;            /* shown, the one picked (-1), changed and not saved */
     int ggrab, gfrom;                      /* m46: the picked one follows the mouse; the one it was */
     JGSpot gspot; float groll;             /* where it's put now, how far it was turned meanwhile */
-    float glies;                           /* how much of the picked one's paint is on a surface (jg_lies; -1 not looked at yet) */
     uint8_t *ghere;                        /* m43: what the mission shown does with each (JG_), 0 the ones not drawn */
     int gunused, nunused;                  /* m44: those it lists and never brings out: drawn too, how many */
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
@@ -927,8 +926,8 @@ static void rail_lines(int k, const float f[3], const float r[3], const float u[
 static const uint8_t graf_col[6][3] = { {255,240,130}, {255,200,40}, {255,135,30}, {255,70,70}, {225,70,220}, {80,205,255} };
 static const uint8_t graf_grey[2][3] = { {105,95,125}, {185,185,190} };   /* m44: not used by the mission, only shown by it */
 static const uint8_t s_white[3] = { 255, 255, 255 }, s_red[3] = { 255, 60, 50 };
-#define GRAF_SLACK (JG_OFF + 0.15f)              /* m46: paint this close to a surface lies on it */
-#define GRAF_LIES 0.95f                         /* m46: less of its paint on a surface than this: said, and red while it's moved */
+#define GRAF_LIES 0.95f                         /* m46: less of it painted than this: said */
+#define GRAF_FEW 0.6f                           /* m47: than this: red while it's moved */
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
 /* a box, its corners by which side of each of its three ways they're on (bits) */
@@ -1042,13 +1041,13 @@ static void render(void)
         if (graf_on())                              /* m42: the graffiti's paint, by size; the picked one white */
             for (i = 0; i < G.graf.ntag; i++) {
                 const JTag *t = &G.graf.tag[i];
-                const uint8_t *cl = i == G.gsel ? G.ggrab && G.glies < GRAF_LIES ? s_red : s_white : G.ghere[i] == JG_SPRAY ? graf_col[t->type] : graf_grey[G.ghere[i] == JG_LOCKED];
+                const uint8_t *cl = i == G.gsel ? G.ggrab && t->found < GRAF_FEW ? s_red : s_white : G.ghere[i] == JG_SPRAY ? graf_col[t->type] : graf_grey[G.ghere[i] == JG_LOCKED];
                 int k, q;
                 if (!G.ghere[i]) continue;
                 for (k = 0; k < t->nv; k += 3) {
                     CV c[3];
                     float cp[9];
-                    to_cam(G.graf.paint + 3 * (t->v0 + k), 3, cp, f, r, u);
+                    to_cam(t->paint + 3 * k, 3, cp, f, r, u);
                     for (q = 0; q < 3; q++) { c[q].x = cp[3 * q]; c[q].y = cp[3 * q + 1]; c[q].z = cp[3 * q + 2]; c[q].u = c[q].v = 0; }
                     if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
                     emit(c, NULL, cl[0], cl[1], cl[2], 2, G.ggrab ? ID_KEEP : ID_OF(ID_GRAF, i));
@@ -2995,7 +2994,6 @@ static void graf_refresh(void)                  /* the mission shown, or its gra
     uint8_t *nh = (uint8_t *)realloc(G.ghere, (size_t)G.graf.ntag + 1);
     if (!nh) return;
     G.ghere = nh;
-    G.glies = -1;
     for (G.nunused = i = 0; i < G.graf.ntag; i++) {
         G.ghere[i] = (uint8_t)(m >= 0 ? jg_use(&G.graf, m, i) : JG_NOT);
         if (G.ghere[i] == JG_UNUSED) { G.nunused++; if (!G.gunused) G.ghere[i] = JG_NOT; }
@@ -3097,18 +3095,12 @@ static void graf_remove(int i, int all, char *msg, size_t msgn)
 
 /* m46: the picked one moved: in the mission shown, till it's put there in the others too */
 
-static float graf_lies(void)                    /* how much of the picked one's paint is on a surface */
-{
-    if (G.glies < 0 && G.gsel >= 0) G.glies = jg_lies(&G.graf, G.gsel, &G.s, GRAF_SLACK);
-    return G.glies;
-}
-
 /* a second one like the picked one, in its place in the mission shown, to be moved from where G.gfrom is. 0 done */
 static int graf_begin(char *msg, size_t msgn)
 {
     struct Undo *u;
     int to, m = graf_mis();
-    if (!graf_on() || G.ggrab || m < 0 || G.gsel < 0 || G.gsel >= G.graf.ntag) return -1;
+    if (!graf_on() || G.ggrab || m < 0 || G.gsel < 0 || G.gsel >= G.graf.ntag || !G.ghere[G.gsel]) return -1;
     if (jg_spot(&G.graf, G.gsel, &G.gspot)) {
         snprintf(msg, msgn, "Can't move it: its paint isn't in the mission's .dat file, or that file is missing.");
         return -1;
@@ -3119,6 +3111,7 @@ static int graf_begin(char *msg, size_t msgn)
     to = jg_copy(&G.graf, G.gsel);
     if (to < 0) { undo_free(u); memset(u, 0, sizeof *u); return -1; }
     G.nundo++;
+    if (!G.graf.tag[to].placed) G.graf.tag[to].found = 1;
     G.gfrom = G.gsel;
     jg_put(&G.graf, m, to);
     G.gsel = to;
@@ -3171,7 +3164,7 @@ static void graf_follow(float mx, float my)
     float at[3], d[3], e1[3], e2[3], n[3], fwd[3], r[3], u[3], l;
     JGSpot s;
     int k;
-    if (surf_hit(mx, my, at, v, d)) return;
+    if (G.hover >> 28 == ID_PROP || surf_hit(mx, my, at, v, d)) return;     /* m47: not on props: they can be knocked over */
     for (k = 0; k < 3; k++) { e1[k] = v[1][k] - v[0][k]; e2[k] = v[2][k] - v[0][k]; }
     n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
     l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -3181,10 +3174,8 @@ static void graf_follow(float mx, float my)
     basis(fwd, r, u);
     if (jg_lay(&G.graf, G.gfrom, at, n, fwd, G.groll, &s) || !memcmp(&s, &G.gspot, sizeof s)) return;
     G.gspot = s;
-    jg_place(&G.graf, G.gsel, G.gfrom, &s);
+    jg_place(&G.graf, G.gsel, G.gfrom, &s, &G.s);
     G.ggrab = 2;
-    G.glies = -1;
-    graf_lies();
     G.need = 1;
 }
 
@@ -3196,8 +3187,7 @@ static void graf_nudge(float deg, float up, char *msg, size_t msgn)
     if (graf_begin(msg, msgn)) return;
     jg_spot_turn(&G.gspot, deg);
     for (k = 0; k < 3; k++) G.gspot.at[k] += up * G.gspot.up[k];
-    jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot);
-    G.glies = -1;
+    jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot, &G.s);
     graf_moved(msg, msgn);
 }
 
@@ -3221,7 +3211,8 @@ static int graf_save_one(int i, const char *dir)
 {
     char p[LPATH], rel[64], df[24];
     size_t sz = 0, dsz = 0;
-    uint8_t *b, *d = NULL, *was = NULL;
+    uint8_t *b, *d = NULL, *was = NULL;       /* its files' bytes: the .bin, the .dat to write, as it was */
+    size_t wsz = 0;
     int r;
     pjoin(p, dir, G.graf.mis[i].file);
     b = (uint8_t *)read_file(p, &sz);
@@ -3229,16 +3220,14 @@ static int graf_save_one(int i, const char *dir)
     if (r > 0 && jg_moved(&G.graf, i)) {        /* m46: the paint too, in its .dat */
         jg_paint_file(&G.graf, i, df, sizeof df);
         pjoin(p, dir, df);
-        d = (uint8_t *)read_file(p, &dsz);
-        was = d ? (uint8_t *)malloc(dsz) : NULL;
-        if (was) memcpy(was, d, dsz);
+        was = (uint8_t *)read_file(p, &wsz);
         snprintf(rel, sizeof rel, "Mission/%s", df);
-        if (!was || jg_write_paint(&G.graf, i, d, dsz) < 0 || s_saver(rel, d, dsz, s_saver_u)) { r = -1; free(was); was = NULL; }
+        if (!was || jg_write_paint(&G.graf, i, was, wsz, &d, &dsz) < 0 || s_saver(rel, d, dsz, s_saver_u)) { r = -1; free(was); was = NULL; }
     }
     snprintf(rel, sizeof rel, "Mission/%s", G.graf.mis[i].file);
     if (r > 0 && s_saver(rel, b, sz, s_saver_u)) {
         r = -1;
-        if (was) { snprintf(rel, sizeof rel, "Mission/%s", df); s_saver(rel, was, dsz, s_saver_u); }
+        if (was) { snprintf(rel, sizeof rel, "Mission/%s", df); s_saver(rel, was, wsz, s_saver_u); }
     }
     if (r >= 0) jg_written(&G.graf, i);
     free(b); free(d); free(was);
@@ -3302,6 +3291,39 @@ static const char *graf_text(int i, char *out, size_t n)
     return out;
 }
 
+/* m47 (tests): graffiti i cut again where it is, against the paint it had: the area of each, and how much of each is on the other */
+static void graf_cut_test(int i)
+{
+    float w, h, on[2], ar[2] = { 0, 0 }, got;
+    const int c = jg_copy(&G.graf, i);
+    const JTag *a, *b;
+    JGSpot s;
+    int k;
+    char gt[128];
+    if (c < 0) return;
+    a = &G.graf.tag[i]; b = &G.graf.tag[c];
+    if (a->nv && !jg_size(a, &w, &h) && !jg_spot(&G.graf, i, &s)) {
+        const uint64_t t0 = SDL_GetPerformanceCounter();
+        got = jg_cut(&G.graf.tag[c], &G.s, &s);
+        const float ms = (float)(1000.0 * (double)(SDL_GetPerformanceCounter() - t0) / (double)SDL_GetPerformanceFrequency());
+        for (k = 0; k < 2; k++) {
+            const JTag *t = k ? b : a;
+            int q;
+            for (q = 0; q + 2 < t->nv; q += 3) {
+                const float *p = t->paint + 3 * q;
+                float e[3], f[3], n[3];
+                int z;
+                for (z = 0; z < 3; z++) { e[z] = p[3 + z] - p[z]; f[z] = p[6 + z] - p[z]; }
+                n[0] = e[1] * f[2] - e[2] * f[1]; n[1] = e[2] * f[0] - e[0] * f[2]; n[2] = e[0] * f[1] - e[1] * f[0];
+                ar[k] += sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) / 2;
+            }
+        }
+        on[0] = jg_on(a, b, 0.1f); on[1] = jg_on(b, a, 0.1f);
+        printf("cut %s: found %.3f, triangles %d -> %d, area %.0f -> %.0f, the game's on it %.3f, it on the game's %.3f, %.1f ms\n", graf_text(i, gt, sizeof gt), got, a->nv / 3, b->nv / 3, ar[0], ar[1], on[0], on[1], ms);
+    }
+    jg_drop_last(&G.graf);
+}
+
 /* m28 (tests): edits by script: "move K dx dy dz; turn K deg; del K; copy K; undo; save" */
 void s3d_test_edit(const char *script, char *msg, size_t msgn)
 {
@@ -3324,12 +3346,14 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
             G.gsel = k;
             if (!graf_begin(msg, msgn)) {
                 G.gspot.at[0] += a; G.gspot.at[1] += b2; G.gspot.at[2] += c;
-                jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot); graf_moved(msg, msgn);
+                jg_place(&G.graf, G.gsel, G.gfrom, &G.gspot, &G.s); graf_moved(msg, msgn);
             }
         }
         else if (sscanf(tok, "gturn %f", &a) == 1) graf_nudge(a, 0, msg, msgn);
         else if (sscanf(tok, "gup %f", &a) == 1) graf_nudge(0, a, msg, msgn);
         else if (!strncmp(tok, "gall", 4)) graf_everywhere(msg, msgn);
+        else if (!strncmp(tok, "gcut", 4))      /* m47: each cut again where it is, against the game's own: how much of its size, and the points of one off the other */
+            for (j = 0; j < G.graf.ntag; j++) graf_cut_test(j);
         else if (!strncmp(tok, "glies", 5))
             for (j = 0; j < G.graf.ntag; j++) {
                 char gt[128];
@@ -3851,8 +3875,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             nk_label(ctx, graf_text(g, t, sizeof t), NK_TEXT_LEFT);
             if (G.ghere[G.gsel] != JG_SPRAY)            /* m44 */
                 nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Doesn't appear in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
-            if (G.graf.tag[g].moved && graf_lies() < GRAF_LIES)     /* m46 */
-                nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(255, 110, 90), "%d%% of its paint isn't on a surface", (int)(100.5f - 100 * graf_lies()));
+            if (G.graf.tag[g].moved && G.graf.tag[g].found < GRAF_LIES)     /* m46 */
+                nk_labelf_colored(ctx, NK_TEXT_LEFT, nk_rgb(255, 110, 90), G.graf.tag[g].type < 5 ? "%d%% of it has no wall to be on" : "%d%% of it isn't on the ground", (int)(100.5f - 100 * G.graf.tag[g].found));
             nk_layout_row_dynamic(ctx, row - 4, 2);
             if (btn_on(ctx, G.ggrab ? "Click to drop it" : "Move (G)", G.ggrab)) graf_grab(msg, msgn);
             if (nk_button_label(ctx, "Deselect (Esc)")) { graf_drop(msg, msgn); G.gsel = -1; G.need = 1; }

@@ -78,10 +78,11 @@ static float facing(const float *p, float n[3])
 int jg_spot(const JGraf *g, int tag, JGSpot *s)
 {
     const JTag *t = &g->tag[tag];
-    const float *p = g->paint + 3 * (size_t)t->v0;
+    const float *p = t->paint;
     const int nt = t->nv / 3;
-    float all = 0, best = 0, n[3], m[3], sum[3] = { 0, 0, 0 }, on = 0;
+    float all = 0, best = 0, n[3], m[3], sum[3] = { 0, 0, 0 }, on = 0, w, h;
     int i, j, k;
+    if (t->placed) { *s = t->spot; return 0; }
     memset(s, 0, sizeof *s);
     for (i = 0; i < nt; i++) {
         const float *q = p + 9 * i, l = facing(q, n);
@@ -99,8 +100,13 @@ int jg_spot(const JGraf *g, int tag, JGSpot *s)
         }
         if (part > best) { best = part; memcpy(s->n, n, 12); on = dot(n, p + 9 * i); }
     }
-    if (best < all / 2) memcpy(s->n, sum, 12);
-    else for (on -= dot(s->n, s->at), k = 0; k < 3; k++) s->at[k] += on * s->n[k];
+    if (best < all / 2) { memcpy(s->n, sum, 12); on = dot(sum, s->at); }
+    if (!jg_size(t, &w, &h)) {                  /* m47: the middle of its size, on that part: its paint may be cut short */
+        const float d = dot(s->n, t->mat + 8);
+        float c[3];
+        for (k = 0; k < 3; k++) c[k] = t->mat[12 + k] + h / 2 * t->mat[4 + k];
+        if (fabsf(d) > 1e-3f) for (on = (on - dot(s->n, c)) / d, k = 0; k < 3; k++) s->at[k] = c[k] + on * t->mat[8 + k];
+    } else for (on -= dot(s->n, s->at), k = 0; k < 3; k++) s->at[k] += on * s->n[k];
     if (flatten(t->mat + 4, s->n, s->up) < 0.3f * sqrtf(dot(t->mat + 4, t->mat + 4)))    /* on the floor, its matrix upright */
         flatten(t->mat + 8, s->n, s->up);
     return 0;
@@ -154,43 +160,56 @@ static void carry_mat(float *m, float r[3][3], const float a[3], const float b[3
     carry(m + 12, 1, r, a, b);
 }
 
-void jg_place(JGraf *g, int to, int from, const JGSpot *s)
+void jg_place(JGraf *g, int to, int from, const JGSpot *s, const JStage *st)
 {
     const JTag *o = &g->tag[from];
     JTag *t = &g->tag[to];
     JGSpot was;
-    float fa[3][3], fb[3][3], r[3][3], rs[3][3], z[3], *q, *paint = g->paint + 3 * (size_t)t->v0;
+    float fa[3][3], fb[3][3], r[3][3], z[3], w, h, got = -1, *q;
+    const int cut = !jg_size(o, &w, &h);
+    uint8_t *model;
+    float *paint;
     int k;
     if (jg_spot(g, from, &was)) return;
     axes(was.n, was.up, fa);
     axes(s->n, s->up, fb);
     turn_of(fa, fb, r);
-    memcpy(rs, r, sizeof rs);
-    /* where it's sprayed from faces as its paint does, but for some on slopes, where it's level: these too on a
-     * surface as steep; on another it faces what the paint does */
+    /* it's sprayed from the way its paint faces, but for some on slopes, from the level: these too on a surface
+     * as steep; on another, the way the paint does */
     memcpy(z, o->mat + 8, 12);
     norm(z);
-    if (o->type != STOP && dot(z, was.n) < 0.97f && !as_steep(was.n, s->n)) {
+    if (cut && dot(z, was.n) < 0.97f && !as_steep(was.n, s->n)) {
         float up[3];
         flatten(o->mat + 4, z, up);
         axes(z, up, fa);
-        turn_of(fa, fb, rs);
+        turn_of(fa, fb, r);
     }
     memcpy(t->geo, o->geo, sizeof(float) * (size_t)t->ngeo);
     q = t->geo;
-    carry(q, 6, rs, was.at, s->at); carry(q + 18, 6, rs, NULL, NULL); carry(q + 36, 1, rs, was.at, s->at);   /* the box, the arrow */
+    carry(q, 6, r, was.at, s->at); carry(q + 18, 6, r, NULL, NULL); carry(q + 36, 1, r, was.at, s->at);   /* the box, the arrow */
     memcpy(t->p, q + 36, 12);
     q += 39;
     for (k = 0; k < t->marks; k++, q += 42) {
-        carry(q, 6, rs, was.at, s->at); carry(q + 18, 6, rs, NULL, NULL); carry(q + 36, 2, rs, was.at, s->at);
+        carry(q, 6, r, was.at, s->at); carry(q + 18, 6, r, NULL, NULL); carry(q + 36, 2, r, was.at, s->at);
     }
-    if (t->has & 1) { carry(q, 5, rs, was.at, s->at); carry(q + 15, 1, rs, NULL, NULL); q += 18; }
-    if (t->has & 2) { carry(q, 6, rs, was.at, s->at); carry(q + 18, 6, rs, NULL, NULL); q += 36; }
-    if (t->has & 4) carry_mat(q, rs, was.at, s->at);
+    if (t->has & 1) { carry(q, 5, r, was.at, s->at); carry(q + 15, 1, r, NULL, NULL); q += 18; }
+    if (t->has & 2) { carry(q, 6, r, was.at, s->at); carry(q + 18, 6, r, NULL, NULL); q += 36; }
+    if (t->has & 4) carry_mat(q, r, was.at, s->at);
     memcpy(t->mat, o->mat, sizeof t->mat);
     carry_mat(t->mat, r, was.at, s->at);
-    memcpy(paint, g->paint + 3 * (size_t)o->v0, sizeof(float) * 3 * (size_t)t->nv);
-    carry(paint, t->nv, r, was.at, s->at);
+    t->spot = *s;
+    t->placed = 1;
+    /* its paint: as it was, then cut from what's there */
+    model = (uint8_t *)malloc(o->nmodel);
+    paint = (float *)malloc(sizeof(float) * 3 * (size_t)o->nv);
+    if (!model || !paint) { free(model); free(paint); return; }
+    memcpy(model, o->model, o->nmodel);
+    free(t->model); free(t->paint);
+    t->model = model; t->nmodel = o->nmodel;
+    t->paint = paint; t->nv = o->nv;
+    jg_paint_place(t);
+    if (cut) got = jg_cut(t, st, s);
+    t->found = got >= 0 ? got : jg_lies(g, to, st, JG_OFF + 0.15f);
 }
 
 /* how far along n from p to the triangle v, either way (or 1e30) */
@@ -209,41 +228,55 @@ static float reach(const float p[3], const float n[3], const float *v[3])
     return fabsf(dot(b, w) / det);
 }
 
-float jg_lies(const JGraf *g, int tag, const JStage *st, float slack)
+/* how much of t's paint has one of the n triangles within slack, by area; each of its own is tried at 4 points */
+static float on_any(const JTag *t, const float *tri, int n, float slack)
 {
-    const JTag *t = &g->tag[tag];
-    const float *paint = g->paint + 3 * (size_t)t->v0;
-    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, all = 0, on = 0;
-    int *near, nn = 0, i, j, k, q;
-    for (i = 0; i < 3 * t->nv; i++) { lo[i % 3] = fminf(lo[i % 3], paint[i]); hi[i % 3] = fmaxf(hi[i % 3], paint[i]); }
-    near = (int *)malloc(sizeof(int) * (size_t)(st->nt + 1));
-    if (!near || !t->nv) { free(near); return 1; }
-    for (i = 0; i < st->nt; i++) {
-        const uint32_t *ix = st->ix + 3 * (size_t)i;
-        if (st->tkind[i] >= JST_T_SHADOW || (st->tpiece && st->tpiece[i] >= 0 && st->pieces[st->tpiece[i]].removed)) continue;
-        for (k = 0; k < 3; k++) {
-            const float a = st->p[3 * (size_t)ix[0] + k], b = st->p[3 * (size_t)ix[1] + k], c = st->p[3 * (size_t)ix[2] + k];
-            if (fmaxf(a, fmaxf(b, c)) < lo[k] - slack || fminf(a, fminf(b, c)) > hi[k] + slack) break;
-        }
-        if (k == 3) near[nn++] = i;
-    }
-    for (i = 0; i + 2 < t->nv; i += 3) {        /* each of its triangles, tried at 4 points */
-        const float *p = paint + 3 * i;
-        float n[3], area = facing(p, n);
+    float all = 0, on = 0;
+    int i, j, k, q;
+    for (i = 0; i + 2 < t->nv; i += 3) {
+        const float *p = t->paint + 3 * i;
+        float m[3], area = facing(p, m);
         if (area < 1e-6f) continue;
         all += area;
         for (q = 0; q < 4; q++) {
             float at[3];
             for (k = 0; k < 3; k++) at[k] = q == 3 ? (p[k] + p[3 + k] + p[6 + k]) / 3 : 0.7f * p[3 * q + k] + 0.15f * (p[3 * ((q + 1) % 3) + k] + p[3 * ((q + 2) % 3) + k]);
-            for (j = 0; j < nn; j++) {
-                const uint32_t *ix = st->ix + 3 * (size_t)near[j];
-                const float *v[3] = { st->p + 3 * (size_t)ix[0], st->p + 3 * (size_t)ix[1], st->p + 3 * (size_t)ix[2] };
-                if (reach(at, n, v) <= slack) { on += area / 4; break; }
+            for (j = 0; j < n; j++) {
+                const float *v[3] = { tri + 9 * (size_t)j, tri + 9 * (size_t)j + 3, tri + 9 * (size_t)j + 6 };
+                if (reach(at, m, v) <= slack) { on += area / 4; break; }
             }
         }
     }
-    free(near);
     return all > 0 ? on / all : 1;
+}
+
+float jg_on(const JTag *a, const JTag *b, float slack) { return on_any(a, b->paint, b->nv / 3, slack); }
+
+float jg_lies(const JGraf *g, int tag, const JStage *st, float slack)
+{
+    const JTag *t = &g->tag[tag];
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, *near = NULL, on;
+    int nn = 0, cap = 0, i, k;
+    for (i = 0; i < 3 * t->nv; i++) { lo[i % 3] = fminf(lo[i % 3], t->paint[i]); hi[i % 3] = fmaxf(hi[i % 3], t->paint[i]); }
+    for (i = 0; i < st->nt; i++) {
+        const uint32_t *ix = st->ix + 3 * (size_t)i;
+        if (st->tkind[i] >= JST_T_PROP || (st->tpiece && st->tpiece[i] >= 0 && st->pieces[st->tpiece[i]].removed)) continue;
+        for (k = 0; k < 3; k++) {
+            const float a = st->p[3 * (size_t)ix[0] + k], b = st->p[3 * (size_t)ix[1] + k], c = st->p[3 * (size_t)ix[2] + k];
+            if (fmaxf(a, fmaxf(b, c)) < lo[k] - slack || fminf(a, fminf(b, c)) > hi[k] + slack) break;
+        }
+        if (k < 3) continue;
+        if (nn == cap) {
+            float *nr = (float *)realloc(near, sizeof(float) * 9 * (size_t)(cap = cap ? 2 * cap : 256));
+            if (!nr) break;
+            near = nr;
+        }
+        for (k = 0; k < 3; k++) memcpy(near + 9 * (size_t)nn + 3 * k, st->p + 3 * (size_t)ix[k], 12);
+        nn++;
+    }
+    on = on_any(t, near, nn, slack);
+    free(near);
+    return on;
 }
 
 int jg_box(const JGraf *g, int tag, float c[8][3])
