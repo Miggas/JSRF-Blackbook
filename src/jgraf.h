@@ -10,8 +10,7 @@
  * them at the end of its mission's file, which grows by them. m50: and new
  * ones, which are all there: their records, marks, and their list, longer. */
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
+#include "jmfile.h"
 
 typedef struct {
     float at[3];            /* the middle of its paint */
@@ -41,8 +40,6 @@ typedef struct {
 typedef struct {
     char file[24];
     int no, set;
-    size_t size0, size;     /* m49: its file's as read, and now */
-    size_t next;            /* what jg_write made of it */
     int npaint, addfiled;   /* m50: how many paints it was read with; whether its files have new ones */
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; uint32_t at, next; } *list;     /* its entries as read, how many it has now; m50: where it is
@@ -98,10 +95,9 @@ int  jg_set_size(const JGraf *g, int tag);          /* how many missions its set
 typedef struct { int tag; uint8_t gone; } JGWas;
 JGWas *jg_state(const JGraf *g);                    /* what's removed and what's where, to be put back with jg_set_state (malloc'd) */
 void jg_set_state(JGraf *g, const JGWas *st);
-/* mission m's file (b, n) with its graffiti as they are now, a new one in *out, *outn (malloc'd): removed ones after each
- * list's end, more marks than there were at the file's; the same ones back give the same file. 1 changed, 0 the same,
- * -1 not as read (no file then) */
-int  jg_write(JGraf *g, int m, const uint8_t *b, size_t n, uint8_t **out, size_t *outn);
+/* mission m's graffiti as they are now, into its file (jmfile.h); was: as it is now. Removed ones go after each list's end;
+ * more marks than there were, and new ones, at the file's; the same ones back give the same file. 0, -1 not as read */
+int  jg_write(JGraf *g, int m, const uint8_t *was, size_t n, JMFile *f);
 void jg_paint_place(JTag *t);                       /* m47: t's paint in the world again, from its shape and matrix */
 /* m46: the same for its .dat, which only the moved ones change (m47: a new file in *out, *outn, malloc'd: a paint cut
  * again is of another size); jg_moved: whether it may have any to write */

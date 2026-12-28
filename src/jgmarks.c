@@ -100,8 +100,7 @@ static float back_of(const Paint *p, int k, float z)
     return z;
 }
 
-/* the ground under a point: 0, or -1 none within `down` */
-static int ground(const JStage *st, const float at[3], float down, float *y)
+int jg_ground(const JStage *st, const float at[3], float down, float *y)
 {
     int i, k, got = -1;
     for (i = 0; i < st->nct; i++) {
@@ -176,7 +175,7 @@ void jg_marks(JTag *t, const JStage *st)
         for (k = 0; k < 3; k++) a[k] = b[k] = dot(d, ax[k]);
         a[0] -= SIDE; b[0] += SIDE; a[1] -= BELOW; b[1] += ABOVE; a[2] += (back - z) * sz - BEHIND; b[2] += OUT;
         for (k = 0; k < 3; k++) out[k] = q[36 + k] + 8 * ax[2][k];      /* where the player may stand */
-        if (wall && !ground(st, out, REACH, &gy)) a[1] = fminf(a[1], (gy - UNDER - mid[1]) / ax[1][1] - fminf(fabsf(ax[2][1]) * OUT, 10.0f));
+        if (wall && !jg_ground(st, out, REACH, &gy)) a[1] = fminf(a[1], (gy - UNDER - mid[1]) / ax[1][1] - fminf(fabsf(ax[2][1]) * OUT, 10.0f));
         zone(q, ax, mid, a, b);
         for (k = 0; k < 3; k++) { lo[k] = fminf(lo[k], a[k]); hi[k] = fmaxf(hi[k], b[k]); }
     }

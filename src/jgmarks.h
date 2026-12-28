@@ -7,5 +7,7 @@
 #include "jstage.h"
 
 void jg_marks(JTag *t, const JStage *st);           /* for a paint of jg_cut's: not a graffiti stop */
+/* m51: the ground under a point, within `down`: 0, or -1 none */
+int  jg_ground(const JStage *st, const float at[3], float down, float *y);
 /* mark k's arrow, in the world; 0, or -1 no such mark */
 int  jg_mark_at(const JTag *t, int k, float p[3]);
