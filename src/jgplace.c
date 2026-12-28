@@ -210,6 +210,7 @@ void jg_place(JGraf *g, int to, int from, const JGSpot *s, const JStage *st)
     t->paint = paint; t->nv = o->nv;
     jg_paint_place(t);
     if (cut) got = jg_cut(t, st, s);
+    t->cut = got >= 0;
     if (got >= 0) jg_marks(t, st);              /* m48 */
     t->found = got >= 0 ? got : jg_lies(g, to, st, JG_OFF + 0.15f);
 }

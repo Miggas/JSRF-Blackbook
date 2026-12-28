@@ -7,7 +7,8 @@
  * m46: one moved (jgplace.h) is another JTag: its missions' entries say which
  * of the two they have, so undoing it, or saving it undone, gives the game's
  * own bytes again. m49: its size too: one with more marks than it had has
- * them at the end of its mission's file, which grows by them. */
+ * them at the end of its mission's file, which grows by them. m50: and new
+ * ones, which are all there: their records, marks, and their list, longer. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -30,6 +31,7 @@ typedef struct {
     float *geo; int ngeo;
     uint8_t has;            /* its other parts: 1 the outline, 2 the second box, 4 the matrix */
     float mat[16];          /* its paint's matrix (rows, the place in the last) */
+    uint8_t cut;            /* m50: jg_place cut its paint from a wall */
     uint8_t moved;          /* since the files were read (jg_copy) */
     uint8_t *model; uint32_t nmodel;    /* m47: its paint's shape, as the .dat has it (after the matrix) */
     JGSpot spot; uint8_t placed; float found;   /* m47: where jg_place put it, how much of its size has paint there */
@@ -41,8 +43,10 @@ typedef struct {
     int no, set;
     size_t size0, size;     /* m49: its file's as read, and now */
     size_t next;            /* what jg_write made of it */
+    int npaint, addfiled;   /* m50: how many paints it was read with; whether its files have new ones */
     uint32_t lists; int nlist;
-    struct JGList { uint32_t off; int first, n, now; } *list;    /* its entries as read, and how many it has now */
+    struct JGList { uint32_t off; int first, n, now; uint32_t at, next; } *list;     /* its entries as read, how many it has now; m50: where it is
+                             * now, where jg_write put it */
     struct JGEnt {
         uint8_t b[12];
         int tag;            /* in JGraf.tag (-1: not a graffiti): m46: another one once moved ... */
@@ -50,6 +54,7 @@ typedef struct {
         uint8_t gone;       /* removed (m43: in this mission) */
         uint8_t *rec; uint32_t nrec;        /* m47: its paint's record in the .dat, from before the first change to it */
         int tag0;           /* the one it was read as */
+        int list; uint8_t added;            /* m50: the list it's in; a new one: not among those read (at the end of ent) */
         uint32_t marks0; int nmarks0;       /* m49: where its marks were read, how many fit there */
     } *ent; int nent;
     int need;               /* its script waits for this many sprayed (0: none) ... */
@@ -83,6 +88,13 @@ int  jg_copy(JGraf *g, int tag);
 void jg_drop_last(JGraf *g);
 void jg_put(JGraf *g, int m, int tag);              /* mission m has it where tag is (the ones it was removed from stay without) */
 int  jg_gone(const JGraf *g, int m);                /* how many were removed since they were read */
+/* m50: a new graffiti of a size (0 to 4) for mission m, in the list it brings out to be sprayed that most missions do:
+ * its number; -1 it brings out none, -2 no room in the save, -3 none there to go by, -4 no memory. It has no place yet: a
+ * jg_copy of it does, for jg_place to put somewhere and jg_add to give the mission */
+int  jg_new(JGraf *g, int m, int type, int *list);
+int  jg_add(JGraf *g, int m, int list, int tag);    /* 0, -1 no memory or no such list */
+int  jg_add_all(JGraf *g, int m, int tag);          /* to the missions of its set that don't have it, in mission m's list for it: how many */
+int  jg_set_size(const JGraf *g, int tag);          /* how many missions its set has */
 typedef struct { int tag; uint8_t gone; } JGWas;
 JGWas *jg_state(const JGraf *g);                    /* what's removed and what's where, to be put back with jg_set_state (malloc'd) */
 void jg_set_state(JGraf *g, const JGWas *st);
@@ -92,7 +104,7 @@ void jg_set_state(JGraf *g, const JGWas *st);
 int  jg_write(JGraf *g, int m, const uint8_t *b, size_t n, uint8_t **out, size_t *outn);
 void jg_paint_place(JTag *t);                       /* m47: t's paint in the world again, from its shape and matrix */
 /* m46: the same for its .dat, which only the moved ones change (m47: a new file in *out, *outn, malloc'd: a paint cut
- * again is of another size); jg_moved: whether it has any to write */
+ * again is of another size); jg_moved: whether it may have any to write */
 int  jg_moved(const JGraf *g, int m);
 int  jg_write_paint(JGraf *g, int m, const uint8_t *b, size_t n, uint8_t **out, size_t *outn);
 void jg_written(JGraf *g, int m);                   /* it was saved */

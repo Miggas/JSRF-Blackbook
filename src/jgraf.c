@@ -10,6 +10,9 @@
 #define RECORD  0xB8
 #define COMMAND 84
 #define MARK    0xA8
+#define OUTLINE 0x50
+#define PAINTS  0x21C       /* how many the game reads from the .dat */
+#define TAGS    80          /* the save's room for a stage's; the first 3 aren't counted */
 
 const char *const jg_type[6] = { "SS", "S", "M", "L", "XL", "Graffiti stop" };
 
@@ -145,6 +148,7 @@ int jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t 
     strncpy(m.file, file, sizeof m.file - 1);
     m.no = no;
     m.size0 = m.size = n;
+    m.npaint = (int)u32(b + PAINTS);
     m.lists = u32(b + LISTS); m.nlist = (int)u32(b + LISTS + 4);
     if (!m.lists || m.nlist < 1 || m.nlist > 1000 || !fits(n, m.lists, (uint32_t)m.nlist, 8)) return -1;
     m.list = (struct JGList *)calloc((size_t)m.nlist, sizeof *m.list);
@@ -156,11 +160,12 @@ int jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t 
         ne = (struct JGEnt *)realloc(m.ent, sizeof *ne * ((size_t)m.nent + c + 1));
         if (!ne) { mission_free(&m); return -1; }
         m.ent = ne;
-        m.list[i].off = o; m.list[i].first = m.nent; m.list[i].n = m.list[i].now = (int)c;
+        m.list[i].off = m.list[i].at = o; m.list[i].first = m.nent; m.list[i].n = m.list[i].now = (int)c;
         for (j = 0; j < c; j++) {
             struct JGEnt *e = &m.ent[m.nent++];
             uint32_t r;
             memset(e, 0, sizeof *e);
+            e->list = (int)i;
             memcpy(e->b, b + o + ENTRY * j, ENTRY);
             r = u32(e->b + 8);
             e->tag = e->filed = e->tag0 = u32(e->b) == 0 ? tag_of(g, b, n, r, (int)u32(e->b + 4)) : -1;
@@ -300,33 +305,30 @@ int jg_placed(const JGraf *g, int tag)
 int jg_use(const JGraf *g, int mi, int tag)
 {
     const JGMission *m = &g->mis[mi];
-    int l, k, best = JG_NOT;
-    for (l = 0; l < m->nlist; l++)
-        for (k = 0; k < m->list[l].n; k++) {
-            const struct JGEnt *e = &m->ent[m->list[l].first + k];
-            const uint32_t bit = l < 32 ? 1u << l : 0;
-            int u;
-            if (e->tag != tag || e->gone) continue;
-            u = !(m->spawned & bit) ? JG_UNUSED : m->locked & bit ? JG_LOCKED : JG_SPRAY;
-            if (u > best) best = u;
-        }
+    int k, best = JG_NOT;
+    for (k = 0; k < m->nent; k++) {
+        const struct JGEnt *e = &m->ent[k];
+        const uint32_t bit = e->list < 32 ? 1u << e->list : 0;
+        int u;
+        if (e->tag != tag || e->gone) continue;
+        u = !(m->spawned & bit) ? JG_UNUSED : m->locked & bit ? JG_LOCKED : JG_SPRAY;
+        if (u > best) best = u;
+    }
     return best;
 }
 
 int jg_needed(const JGraf *g, int mi, int tag)
 {
-    int i, l, k;
+    int i, k;
     if ((uint32_t)g->tag[tag].id < 3) return -1;        /* the game doesn't count these */
     for (i = first(mi); i < last(g, mi); i++) {
         const JGMission *m = &g->mis[i];
         int left = 0;
         if (!m->need || !in_mission(g, m, tag)) continue;
-        for (l = 0; l < m->nlist && l < 32; l++)
-            if (m->spawned >> l & 1)
-                for (k = 0; k < m->list[l].n; k++) {
-                    const struct JGEnt *e = &m->ent[m->list[l].first + k];
-                    left += e->tag >= 0 && !is(g, e, tag) && !e->gone && (uint32_t)g->tag[e->tag].id >= 3;
-                }
+        for (k = 0; k < m->nent; k++) {
+            const struct JGEnt *e = &m->ent[k];
+            left += e->list < 32 && (m->spawned >> e->list & 1) && e->tag >= 0 && !is(g, e, tag) && !e->gone && (uint32_t)g->tag[e->tag].id >= 3;
+        }
         if (left < m->need) return m->no;
     }
     return -1;
@@ -385,23 +387,128 @@ int jg_gone(const JGraf *g, int m)
     return n;
 }
 
+/* each mission's: how many graffiti it has, then them */
 JGWas *jg_state(const JGraf *g)
 {
     size_t n = 1;
     int i, k;
     JGWas *st, *o;
-    for (i = 0; i < g->nmis; i++) n += (size_t)g->mis[i].nent;
+    for (i = 0; i < g->nmis; i++) n += (size_t)g->mis[i].nent + 1;
     o = st = (JGWas *)malloc(sizeof *st * n);
-    for (i = 0; st && i < g->nmis; i++)
+    for (i = 0; st && i < g->nmis; i++) {
+        o->tag = g->mis[i].nent; o->gone = 0; o++;
         for (k = 0; k < g->mis[i].nent; k++, o++) { o->tag = g->mis[i].ent[k].tag; o->gone = g->mis[i].ent[k].gone; }
+    }
     return st;
 }
 
 void jg_set_state(JGraf *g, const JGWas *st)
 {
     int i, k;
-    for (i = 0; i < g->nmis; i++)
+    for (i = 0; i < g->nmis; i++) {
+        g->mis[i].nent = (st++)->tag;           /* m50: those added since, the last ones, go */
         for (k = 0; k < g->mis[i].nent; k++, st++) { g->mis[i].ent[k].tag = st->tag; g->mis[i].ent[k].gone = st->gone; }
+    }
+}
+
+/* m50: new ones */
+
+int jg_set_size(const JGraf *g, int tag)
+{
+    int i, n = 0;
+    for (i = 0; i < g->nmis; i++) n += g->mis[i].set == g->tag[tag].set;
+    return n;
+}
+
+int jg_add(JGraf *g, int mi, int list, int tag)
+{
+    JGMission *m = &g->mis[mi];
+    struct JGEnt *ne, *e;
+    if (list < 0 || list >= m->nlist) return -1;
+    ne = (struct JGEnt *)realloc(m->ent, sizeof *ne * ((size_t)m->nent + 1));
+    if (!ne) return -1;
+    m->ent = ne;
+    e = &m->ent[m->nent++];
+    memset(e, 0, sizeof *e);
+    e->tag = e->filed = e->tag0 = tag;
+    e->list = list;
+    e->added = 1;
+    return 0;
+}
+
+int jg_add_all(JGraf *g, int mi, int tag)
+{
+    int i, k, list = -1, n = 0;
+    for (k = 0; k < g->mis[mi].nent; k++) if (is(g, &g->mis[mi].ent[k], tag)) list = g->mis[mi].ent[k].list;
+    for (i = 0; i < g->nmis; i++) {
+        JGMission *m = &g->mis[i];
+        if (m->set != g->tag[tag].set || in_mission(g, m, tag)) continue;
+        for (k = 0; k < m->nent; k++) if (is(g, &m->ent[k], tag)) break;
+        if (k < m->nent) { m->ent[k].tag = tag; m->ent[k].gone = 0; n++; }     /* it was removed there */
+        else n += !jg_add(g, i, list, tag);
+    }
+    return n;
+}
+
+int jg_new(JGraf *g, int mi, int type, int *list)
+{
+    static const int marks[5] = { 1, 1, 3, 6, 10 };
+    static const float w[5] = { 8, 10, 26, 48, 96 }, h[5] = { 16, 20, 35, 48, 48 };
+    const JGMission *m = &g->mis[mi];
+    uint8_t used[TAGS] = { 0 };
+    int i, k, l, best = -1, bm = 0, bn = 0, id = -1, dat = 0, like = -1;
+    JTag t, *nt;
+    float *q;
+    /* the list: to be sprayed here, and brought out (or shown) in most of the missions; then the longest */
+    for (l = 0; l < m->nlist && l < 32; l++) {
+        int nm = 0, n = 0;
+        if (!((m->spawned & ~m->locked) >> l & 1)) continue;
+        for (i = 0; i < g->nmis; i++) nm += g->mis[i].set == m->set && (g->mis[i].spawned >> l & 1);
+        for (k = 0; k < m->nent; k++) n += m->ent[k].list == l;
+        if (best < 0 || nm > bm || (nm == bm && n > bn)) { best = l; bm = nm; bn = n; }
+    }
+    if (best < 0 || m->set < 0) return -1;
+    /* its numbers: in the save (none in the sets that aren't kept there), and in the .dat: free in all of the set's missions */
+    for (i = 0; i < g->nmis; i++) {
+        const JGMission *o = &g->mis[i];
+        if (o->set != m->set) continue;
+        if (o->npaint > dat) dat = o->npaint;
+        for (k = 0; k < o->nent; k++) {
+            const JTag *a;
+            if (o->ent[k].tag < 0) continue;
+            a = &g->tag[o->ent[k].tag];
+            if (a->id >= 0) { id = 0; if (a->id < TAGS) used[a->id] = 1; }
+            if (a->dat >= dat) dat = a->dat + 1;
+            if (like < 0 && a->type < 5 && a->nv) like = o->ent[k].tag;
+        }
+    }
+    if (like < 0) return -3;
+    if (!id) {
+        for (id = 3; id < TAGS && used[id]; id++) ;
+        if (id == TAGS) return -2;
+    }
+    /* it, upright at 0, 0, 0, with another's paint till its own is cut */
+    if ((k = jg_copy(g, like)) < 0) return -4;
+    memset(&t, 0, sizeof t);
+    t.id = id; t.type = type; t.marks = marks[type]; t.dat = dat; t.set = m->set;
+    t.has = 1;
+    t.ngeo = 39 + 42 * t.marks + 18;
+    t.ss = type ? 0 : h[0];
+    t.geo = (float *)calloc((size_t)t.ngeo, sizeof(float));
+    if (!t.geo) { jg_drop_last(g); return -4; }
+    nt = &g->tag[k];
+    t.model = nt->model; t.nmodel = nt->nmodel; t.paint = nt->paint; t.nv = nt->nv;
+    free(nt->geo);
+    for (i = 0; i < 4; i++) t.mat[5 * i] = 1;
+    q = t.geo + 39 + 42 * t.marks;
+    for (i = 0; i < 5; i++) q[3 * i] = w[type] * ((float)i / 2 - 1);
+    q[17] = 2 * w[type] * h[type];              /* the outline's way: as long as its size is big, as the game's */
+    t.spot.at[1] = h[type] / 2; t.spot.at[2] = -5;
+    t.spot.n[2] = 1; t.spot.up[1] = 1;
+    t.placed = 1;
+    *nt = t;
+    *list = best;
+    return k;
 }
 
 /* m46: whether the file has e's graffiti as it was left there: 0, or -1 */
@@ -422,39 +529,6 @@ static int as_filed(const JGraf *g, const struct JGEnt *e, const uint8_t *b, siz
     return 0;
 }
 
-/* its record as it is now: its size, its marks (m49: at `end` when they're more than it had: end past them then), its places */
-static int write_record(const JGraf *g, const struct JGEnt *e, uint8_t *b, size_t n, size_t *end)
-{
-    const JTag *t = &g->tag[e->tag];
-    struct Places at[5];
-    const uint32_t rec = u32(e->b + 8);
-    uint32_t j, marks = e->marks0;
-    int k, i, floats, np;
-    if (t->marks > e->nmarks0) {
-        marks = (uint32_t)*end;
-        *end += MARK * (size_t)t->marks;
-        if (*end > n) return -1;
-    }
-    w32(b + rec + 0x9C, marks); w32(b + rec + 0xA0, (uint32_t)t->marks); w32(b + rec + 0xA4, (uint32_t)t->type);
-    np = places(b, n, rec, at, &floats);
-    if (!np || floats != t->ngeo || has_of(b + rec) != t->has) return -1;
-    for (i = k = 0; k < np; k++)
-        for (j = 0; j < at[k].n; j++, i++) {
-            uint32_t w;
-            memcpy(&w, &t->geo[i], 4);
-            w32(b + at[k].off + 4 * j, w);
-        }
-    return 0;
-}
-
-int jg_moved(const JGraf *g, int mi)
-{
-    const JGMission *m = &g->mis[mi];
-    int k, n = 0;
-    for (k = 0; k < m->nent; k++) n += m->ent[k].tag != m->ent[k].filed;
-    return n;
-}
-
 /* bytes at the end of a file being made */
 struct Grow { uint8_t *b; size_t n, cap; };
 static uint8_t *grow(struct Grow *g, size_t n)
@@ -468,6 +542,65 @@ static uint8_t *grow(struct Grow *g, size_t n)
     g->n += n;
     return g->b + g->n - n;
 }
+/* n more, 0, past all the file had (size0): where; 0 no memory */
+static uint32_t tail(struct Grow *f, size_t size0, size_t n)
+{
+    const size_t gap = f->n == size0 ? (16 - size0 % 16) % 16 : 0;
+    uint8_t *w = grow(f, gap + n);
+    if (!w) return 0;
+    memset(w, 0, gap + n);
+    return (uint32_t)(f->n - n);
+}
+
+/* graffiti t's record at rec: its size, its marks, its places */
+static int write_record(const JTag *t, struct Grow *f, uint32_t rec, uint32_t marks)
+{
+    struct Places at[5];
+    uint32_t j;
+    int k, i, floats, np;
+    w32(f->b + rec + 0x9C, marks); w32(f->b + rec + 0xA0, (uint32_t)t->marks); w32(f->b + rec + 0xA4, (uint32_t)t->type);
+    np = places(f->b, f->n, rec, at, &floats);
+    if (!np || floats != t->ngeo || has_of(f->b + rec) != t->has) return -1;
+    for (i = k = 0; k < np; k++)
+        for (j = 0; j < at[k].n; j++, i++) {
+            uint32_t w;
+            memcpy(&w, &t->geo[i], 4);
+            w32(f->b + at[k].off + 4 * j, w);
+        }
+    return 0;
+}
+
+static int nadded(const JGMission *m)
+{
+    int k, n = 0;
+    for (k = 0; k < m->nent; k++) n += m->ent[k].added && !m->ent[k].gone;
+    return n;
+}
+static int nmoved(const JGMission *m)               /* of those read */
+{
+    int k, n = 0;
+    for (k = 0; k < m->nent; k++) n += !m->ent[k].added && m->ent[k].tag != m->ent[k].filed;
+    return n;
+}
+
+int jg_moved(const JGraf *g, int mi) { return nmoved(&g->mis[mi]) || nadded(&g->mis[mi]) || g->mis[mi].addfiled; }
+
+/* t's paint's record: what's before its model, and it */
+static int put_paint(struct Grow *f, const JTag *t)
+{
+    uint8_t *w = grow(f, MODEL + (size_t)t->nmodel);
+    uint32_t v;
+    int k;
+    if (!w) return -1;
+    memset(w, 0, MODEL);
+    w32(w, (uint32_t)t->dat);
+    w32(w + 4, MODEL + t->nmodel);
+    w32(w + 8, (uint32_t)t->type);
+    w32(w + 0x54, 1);                           /* in all of the game's: the model's kind, or how many */
+    for (k = 0; k < 16; k++) { memcpy(&v, &t->mat[k], 4); w32(w + 0x10 + 4 * k, v); }
+    memcpy(w + MODEL, t->model, t->nmodel);
+    return 0;
+}
 
 int jg_write_paint(JGraf *g, int mi, const uint8_t *b, size_t n, uint8_t **out, size_t *outn)
 {
@@ -475,44 +608,41 @@ int jg_write_paint(JGraf *g, int mi, const uint8_t *b, size_t n, uint8_t **out, 
     struct Grow f = { NULL, 0, 0 };
     struct Paint p;
     size_t o = 0, from;
-    uint32_t nv = 0, ni = 0, vo, v, io, i;
+    uint32_t nv = 0, ni = 0;
     uint8_t *w;
     int k, done = 0;
     for (from = 0; !paint_next(b, n, &o, &p); from = o) {
         struct JGEnt *e = NULL;
+        const JTag *was;
+        if (p.no >= m->npaint) continue;                /* m50: a new one's, from the last save: put again below */
         for (k = 0; k < m->nent && !e; k++)
-            if (m->ent[k].tag != m->ent[k].filed && g->tag[m->ent[k].tag].dat == p.no) e = &m->ent[k];
+            if (!m->ent[k].added && m->ent[k].tag != m->ent[k].filed && g->tag[m->ent[k].tag].dat == p.no) e = &m->ent[k];
         if (!e) {
             if (!(w = grow(&f, p.size))) goto fail;
             memcpy(w, b + from, p.size);
-        } else {
-            const JTag *t = &g->tag[e->tag], *was = &g->tag[e->filed];
-            if (was->nmodel != p.size - MODEL || memcmp(was->model, b + from + MODEL, was->nmodel)) goto fail;   /* another paint than the one shown */
-            if (!e->rec) {
-                if (!(e->rec = (uint8_t *)malloc(p.size))) goto fail;
-                memcpy(e->rec, b + from, p.size);
-                e->nrec = p.size;
-            }
-            if (e->tag == e->tag0) {
-                if (!(w = grow(&f, e->nrec))) goto fail;
-                memcpy(w, e->rec, e->nrec);
-            } else {
-                if (!(w = grow(&f, MODEL + (size_t)t->nmodel))) goto fail;
-                memcpy(w, e->rec, MODEL);
-                w32(w + 4, MODEL + t->nmodel);
-                w32(w + 8, (uint32_t)t->type);
-                for (k = 0; k < 16; k++) { memcpy(&v, &t->mat[k], 4); w32(w + 0x10 + 4 * k, v); }
-                memcpy(w + MODEL, t->model, t->nmodel);
-            }
-            done++;
+            continue;
         }
-        if (!mesh_of(f.b + f.n - (e ? (e->tag == e->tag0 ? e->nrec : MODEL + g->tag[e->tag].nmodel) : p.size) + MODEL, 0x7FFFFFFF, &vo, &v, &io, &i)) { nv += v; ni += i; }
+        was = &g->tag[e->filed];
+        if (was->nmodel != p.size - MODEL || memcmp(was->model, b + from + MODEL, was->nmodel)) goto fail;   /* another paint than the one shown */
+        if (!e->rec) {
+            if (!(e->rec = (uint8_t *)malloc(p.size))) goto fail;
+            memcpy(e->rec, b + from, p.size);
+            e->nrec = p.size;
+        }
+        if (e->tag == e->tag0) {
+            if (!(w = grow(&f, e->nrec))) goto fail;
+            memcpy(w, e->rec, e->nrec);
+        } else if (put_paint(&f, &g->tag[e->tag])) goto fail;
+        done++;
     }
-    if (done != jg_moved(g, mi) || nv >= 0x10000 || ni >= 0x40000) goto fail;   /* the game puts all of a mission's in one buffer */
+    if (done != nmoved(m)) goto fail;
+    for (k = 0; k < m->nent; k++) if (m->ent[k].added && !m->ent[k].gone && put_paint(&f, &g->tag[m->ent[k].tag])) goto fail;
+    for (o = 0; o < f.n && !paint_next(f.b, f.n, &o, &p); ) { nv += p.nv; ni += p.ni; }
+    if (nv >= 0x10000 || ni >= 0x40000) goto fail;      /* the game puts all of a mission's in one buffer */
     if (!(w = grow(&f, n - from + 1))) goto fail;
     memcpy(w, b + from, n - from);
     *out = f.b; *outn = f.n - 1;
-    return done > 0;
+    return *outn != n || memcmp(f.b, b, n) != 0;
 fail:
     free(f.b);
     return -1;
@@ -521,53 +651,77 @@ fail:
 int jg_write(JGraf *g, int mi, const uint8_t *was, size_t n, uint8_t **out, size_t *outn)
 {
     JGMission *m = &g->mis[mi];
-    int l, k, pass, more = 0;
-    size_t size, end;
-    uint8_t *b;
+    struct Grow f = { NULL, 0, 0 };
+    int l, k, pass, paints = m->npaint;
+    uint8_t *w;
     if (n != m->size || n < 0x220 || u32(was + LISTS) != m->lists || (int)u32(was + LISTS + 4) != m->nlist || !fits(n, m->lists, (uint32_t)m->nlist, 8)) return -1;
     for (l = 0; l < m->nlist; l++)
-        if (u32(was + m->lists + 8 * l) != m->list[l].off || (int)u32(was + m->lists + 8 * l + 4) != m->list[l].now
+        if (u32(was + m->lists + 8 * l) != m->list[l].at || (int)u32(was + m->lists + 8 * l + 4) != m->list[l].now
                 || (m->list[l].n && !fits(n, m->list[l].off, (uint32_t)m->list[l].n, ENTRY))) return -1;
-    for (k = 0; k < m->nent; k++) {
-        const struct JGEnt *e = &m->ent[k];
-        if (e->tag < 0) continue;
-        if (e->tag != e->filed && as_filed(g, e, was, n)) return -1;
-        if (g->tag[e->tag].marks > e->nmarks0) more += g->tag[e->tag].marks;
-    }
-    end = (m->size0 + 15) & ~(size_t)15;                /* m49: the marks there was no room for, after all the file had */
-    size = more ? end + MARK * (size_t)more : m->size0;
-    if (!(b = (uint8_t *)calloc(size, 1))) return -1;
-    memcpy(b, was, m->size0);
+    for (k = 0; k < m->nent; k++)
+        if (!m->ent[k].added && m->ent[k].tag >= 0 && m->ent[k].tag != m->ent[k].filed && as_filed(g, &m->ent[k], was, n)) return -1;
+    if (!(w = grow(&f, m->size0))) return -1;
+    memcpy(w, was, m->size0);
     for (k = 0; k < m->nent; k++) {                     /* m46: first: an entry's place in the lists may change after it */
-        const struct JGEnt *e = &m->ent[k];
-        if (e->tag >= 0 && (e->tag != e->filed || g->tag[e->tag].marks > e->nmarks0) && write_record(g, e, b, size, &end)) { free(b); return -1; }
+        struct JGEnt *e = &m->ent[k];
+        const JTag *t = e->tag >= 0 ? &g->tag[e->tag] : NULL;
+        uint32_t rec = u32(e->b + 8), marks = e->marks0;
+        if (!t || (e->added ? e->gone : e->tag == e->filed && t->marks <= e->nmarks0)) continue;
+        if (e->added) {                                 /* m50: a new one, all of it after what the file had */
+            uint32_t line;
+            if (!(rec = tail(&f, m->size0, RECORD)) || !(line = tail(&f, m->size0, OUTLINE))) goto fail;
+            w32(f.b + rec + 0xA8, (uint32_t)t->dat);
+            w32(f.b + rec + 0xAC, line);
+            w32(e->b, 0); w32(e->b + 4, (uint32_t)t->id); w32(e->b + 8, rec);
+            if (t->dat >= paints) paints = t->dat + 1;
+        }
+        if (t->marks > e->nmarks0 && !(marks = tail(&f, m->size0, MARK * (size_t)t->marks))) goto fail;     /* m49: more than there was room for: there too */
+        if (write_record(t, &f, rec, marks)) goto fail;
     }
     for (l = 0; l < m->nlist; l++) {
-        const struct JGList *li = &m->list[l];
-        uint8_t *at = b + li->off;
-        int now = 0;
+        struct JGList *li = &m->list[l];
+        uint32_t at = li->off;
+        int now = 0, more = 0;
         for (pass = 0; pass < 2; pass++)
             for (k = 0; k < li->n; k++) {
                 const struct JGEnt *e = &m->ent[li->first + k];
                 if (e->gone != pass) continue;
-                memcpy(at, e->b, ENTRY);
+                memcpy(f.b + at, e->b, ENTRY);
                 at += ENTRY;
                 now += !pass;
             }
-        w32(b + m->lists + 8 * l + 4, (uint32_t)now);
+        for (k = 0; k < m->nent; k++) more += m->ent[k].added && !m->ent[k].gone && m->ent[k].list == l;
+        li->next = li->off;
+        if (more) {                                     /* m50: with the new ones it's longer: a copy, after the rest */
+            if (!(at = tail(&f, m->size0, ENTRY * (size_t)(now + more)))) goto fail;
+            li->next = at;
+            memcpy(f.b + at, f.b + li->off, ENTRY * (size_t)now);
+            at += ENTRY * (uint32_t)now;
+            for (k = 0; k < m->nent; k++)
+                if (m->ent[k].added && !m->ent[k].gone && m->ent[k].list == l) { memcpy(f.b + at, m->ent[k].b, ENTRY); at += ENTRY; }
+        }
+        w32(f.b + m->lists + 8 * l, li->next);
+        w32(f.b + m->lists + 8 * l + 4, (uint32_t)(now + more));
     }
-    *out = b; *outn = m->next = size;
-    return size != n || memcmp(b, was, n) != 0;
+    w32(f.b + PAINTS, (uint32_t)paints);
+    *out = f.b; *outn = m->next = f.n;
+    return f.n != n || memcmp(f.b, was, n) != 0;
+fail:
+    free(f.b);
+    return -1;
 }
 
 void jg_written(JGraf *g, int mi)
 {
     JGMission *m = &g->mis[mi];
     int l, k;
-    for (k = 0; k < m->nent; k++) m->ent[k].filed = m->ent[k].tag;
+    for (l = 0; l < m->nlist; l++) { m->list[l].now = 0; m->list[l].at = m->list[l].next; }
+    for (k = 0; k < m->nent; k++) {
+        m->ent[k].filed = m->ent[k].tag;
+        m->list[m->ent[k].list].now += !m->ent[k].gone;
+    }
     m->size = m->next;
-    for (l = 0; l < m->nlist; l++)
-        for (m->list[l].now = k = 0; k < m->list[l].n; k++) m->list[l].now += !m->ent[m->list[l].first + k].gone;
+    m->addfiled = nadded(m) > 0;
 }
 
 void jg_free(JGraf *g)

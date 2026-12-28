@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Move, resize and remove graffiti, in the whole story or in one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move, resize and remove graffiti, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -79,13 +79,14 @@ What happens on a stage is in its missions, not in the stage. Pick one, by chapt
 
 **Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from, the yellow marks where each spray goes.
 
+- **Add a graffiti**: with nothing picked, choose a size and click a wall. Ctrl+D adds another of the size of the one picked.
 - **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
 - **SS, S, M, L, XL**: another size, in the same place, with as many sprays as that size takes.
 - **Remove** (Del).
 
 Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Its marks go in front of the walls it lands on. Put it where the player can get to: up to about 45 above the ground, it can be sprayed from the ground.
 
-The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Do the same in all missions** and **Remove from all missions** do it for the whole story. A mission that waits for graffiti to be sprayed keeps at least one.
+The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Do the same in all missions**, **Add it to all missions** and **Remove from all missions** do it for the whole story. A new one appears with the graffiti that most of the stage's missions use. The game's save has room for 77 in each stage; the fullest has 65. A mission that waits for graffiti to be sprayed keeps at least one.
 
 ## Sounds and music
 
