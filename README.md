@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti and spray cans, in the whole story or in one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti and spray cans, and move the souls, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -96,6 +96,13 @@ The story's missions each have their own copy of a stage's graffiti, so a change
 - **Yellow**, **Blue**, **Red** change what it is, and Del removes it.
 
 These too are only changed in the mission shown. **These cans in all missions** gives its cans to the others that had the same ones: the story's, the test runs' or the versus modes'. Their own changes are replaced by them.
+
+**Graffiti souls** are white crosses. Click one to see which graffiti it gives, by its number in **Graffiti**.
+
+- **Move**: G, then click where it goes. Page Up, Page Down and **Height** raise and lower it.
+- **Its camera**: when a soul appears, the game shows it from there: the yellow line is the camera's way. It moves with the soul, and turns or comes nearer when a wall is in the way. [ and ] turn it, and **Look from its camera** shows what it will see.
+
+A soul is moved in the mission shown; **Put it here in all missions** does it for the others, so it doesn't change place between chapters. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
 
 ## Sounds and music
 

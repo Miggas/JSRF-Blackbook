@@ -21,6 +21,7 @@
 #include "jgplace.h"
 #include "jgmarks.h"
 #include "jcans.h"
+#include "jsouls.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
@@ -39,6 +40,7 @@ typedef struct {
     uint32_t id;
 } STri;
 
+#define SOUL_UP 12.0f                           /* m54: a soul's, as nearly all the game's */
 #define CAN_UP 8.0f                             /* m51: a can's height over the ground: the game's most common */
 
 static struct {
@@ -82,6 +84,7 @@ static struct {
         int nr; struct RailWas { int rs, rn; uint32_t flag; uint8_t state; } *rail;   /* m34 */
         JGWas *graf;                           /* m42: the graffiti as they were: a change to them alone (all else NULL) */
         void *cans;                            /* m51: the cans as they were: the same */
+        void *souls;                           /* m54: the graffiti souls: the same */
     } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
     int *pset, npset, cpset;               /* ... the pieces picked together */
@@ -111,6 +114,9 @@ static struct {
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
+    JSouls souls;                          /* m54: their graffiti souls */
+    int usel, ugrab;                       /* the soul picked (-1); it follows the mouse (2 once moved) */
+    JSl ufrom; float uup;                  /* as it was when that began, and its height over the ground */
     int csel, cgrab;                       /* the can picked (-1); it follows the mouse (2 once moved) */
     int cnew;                              /* cans being added, of a type (-1 none) ... */
     float cghost[3]; int cok;              /* ... where the next goes; there's a place under the mouse */
@@ -158,7 +164,7 @@ static void brush_reset(void)                   /* the triangles or their types 
 }
 static void pset_clear(void);
 static void rail_pick(int r);
-static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); }
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -270,7 +276,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jcan_free(&G.cans); free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
+        jcan_free(&G.cans); jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
         jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.ggrab = G.gnew = G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
@@ -792,7 +798,7 @@ static void mis_load(void)
                 struct MisFile *nf = (struct MisFile *)realloc(G.mfile, sizeof *nf * (size_t)G.nmis);
                 const int gr = jp_mission_group(G.misno[G.nmis - 1]);
                 if (nf) G.mfile = nf;
-                if (!nf || jcan_mission_add(&G.cans, gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
+                if (!nf || jcan_mission_add(&G.cans, gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n) || jsoul_mission_add(&G.souls, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
                 snprintf(nf[G.nmis - 1].file, sizeof nf->file, "%s", m.names[i]);
                 nf[G.nmis - 1].size0 = nf[G.nmis - 1].size = n;
             }
@@ -953,6 +959,7 @@ static int graf_nowhere(void) { return G.gnew && G.ggrab == 1; }     /* m50: the
 static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush && !G.draw; }
 
 static int can_height(const float p[3], float *h);
+static int souls_on(void) { return G.showmis && G.showsoul && !G.brush && !G.draw && G.mis_sel >= 0 && G.mis_sel < G.souls.nmis; }    /* m54 */
 static int cans_on(void) { return G.showmis && G.showpick && !G.brush && !G.draw && G.mis_sel >= 0 && G.mis_sel < G.cans.nmis; }     /* m51 */
 
 static void diamond(const float p[3], float size, const float f[3], const float r[3], const float u[3], const uint8_t c[3])
@@ -1204,11 +1211,19 @@ static void render(void)
                     if (!can_height(cn->p, &h)) { memcpy(t, cn->p, 12); t[1] -= h; line3(cn->p, t, f, r, u, 255, 255, 255, 1); } }    /* m52: down to the ground */
             }
         }
-        if (G.showsoul)                            /* graffiti souls: a white cross up high */
-            for (k = 0; k < ms->nsoul; k++) {
-                memcpy(t, ms->soul[k].p, 12); memcpy(b2, ms->soul[k].p, 12);
+        if (souls_on())                            /* graffiti souls: a white cross up high */
+            for (k = 0; k < G.souls.mis[G.mis_sel].n; k++) {
+                const JSl *so = &G.souls.mis[G.mis_sel].s[k];
+                memcpy(t, so->p, 12); memcpy(b2, so->p, 12);
                 t[1] -= 6; b2[1] += 6; line3(t, b2, f, r, u, 255, 255, 255, thick + 1);
                 t[1] += 6; b2[1] -= 6; t[0] -= 6; b2[0] += 6; line3(t, b2, f, r, u, 255, 255, 255, thick + 1);
+                if (k == G.usel) {                 /* m54: down to the ground, and the camera's way when it appears */
+                    float h;
+                    diamond(so->p, 9.0f, f, r, u, s_white);
+                    if (!can_height(so->p, &h)) { memcpy(t, so->p, 12); t[1] -= h; line3(so->p, t, f, r, u, 255, 255, 255, 1); }
+                    line3(so->cam[0], so->cam[1], f, r, u, s_yellow[0], s_yellow[1], s_yellow[2], thick + 1);
+                    diamond(so->cam[1], 4.0f, f, r, u, s_yellow);
+                }
             }
         if (G.showparked)                          /* parked cars: a blue cross */
             for (k = 0; k < ms->ncar; k++) {
@@ -1315,18 +1330,20 @@ static void ed_changed(int k)
 static void graf_refresh(void);
 static void graf_ungrab(void);
 static void can_ungrab(void);
+static void soul_ungrab(void);
 static int ed_undo(void)
 {
     struct Undo *u;
     int k;
     if (G.ggrab) { graf_ungrab(); return 1; }   /* m46: moving: as it was before */
     if (G.cgrab) { can_ungrab(); return 1; }    /* m51 */
+    if (G.ugrab) { soul_ungrab(); return 1; }   /* m54 */
     if (!G.nundo) return 0;
     u = &G.undo[--G.nundo];
-    if (u->cans) {                              /* m51: the cans alone */
-        jcan_set_state(&G.cans, u->cans);
+    if (u->cans || u->souls) {                  /* m51, m54: the cans or the souls alone */
+        if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
+        else jsoul_set_state(&G.souls, u->souls);
         undo_free(u);
-        G.csel = -1;
         G.gdirty = 1;
         G.leave_ask = 0;
         G.need = 1;
@@ -3069,7 +3086,8 @@ static void mis_pick(int k)                     /* mission k of the stage's show
     if (k < 0 || k >= G.nmis) return;
     if (G.ggrab) graf_ungrab();
     if (G.cgrab) can_ungrab();
-    G.csel = G.cnew = -1;
+    if (G.ugrab) soul_ungrab();
+    G.csel = G.cnew = G.usel = -1;
     G.mis_sel = k;
     G.gsel = -1;
     graf_refresh();
@@ -3330,31 +3348,32 @@ static void graf_everywhere(int add, char *msg, size_t msgn)
 
 static JCMission *cans_here(void) { return cans_on() ? &G.cans.mis[G.mis_sel] : NULL; }
 
-/* the one whose post is under the mouse, within 12 pixels, not behind a wall; -1 none */
+/* how far the mouse is from an upright thing from p, `high` up, squared, in pixels; -1 off the screen or behind a wall */
+static float post_dist(const float p[3], float high, float mx, float my)
+{
+    const float mid[3] = { p[0], p[1] + high / 2, p[2] }, top[3] = { p[0], p[1] + high, p[2] };
+    float x, y, x1, y1, x0, y0, w, c[3], f[3], r[3], u[3];
+    int px, py;
+    if (ed_screen(mid, &x, &y) || ed_screen(p, &x0, &y0) || ed_screen(top, &x1, &y1)) return -1;
+    w = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
+    w = w > 0 ? ((mx - x0) * (x1 - x0) + (my - y0) * (y1 - y0)) / w : 0;
+    w = w < 0 ? 0 : w > 1 ? 1 : w;
+    x0 += w * (x1 - x0) - mx; y0 += w * (y1 - y0) - my;
+    basis(f, r, u);
+    to_cam(mid, 1, c, f, r, u);
+    px = (int)(x * (float)G.rw / (float)G.tw); py = (int)(y * (float)G.rh / (float)G.th);
+    if (px < 0 || py < 0 || px >= G.rw || py >= G.rh || 1.0f / c[2] < G.zb[(size_t)py * G.rw + px] * 0.97f) return -1;
+    return x0 * x0 + y0 * y0;
+}
+
+/* the can whose post is under the mouse, within 12 pixels, not behind a wall; -1 none */
 static int can_at(float mx, float my)
 {
     const JCMission *m = cans_here();
-    float bd = 144, f[3], r[3], u[3];
+    float bd = 144, d;
     int i, best = -1;
-    if (!m) return -1;
-    basis(f, r, u);
-    for (i = 0; i < m->n; i++) {
-        const float p[3] = { m->can[i].p[0], m->can[i].p[1] + 4, m->can[i].p[2] };
-        const float top[3] = { p[0], p[1] + 4, p[2] };
-        float x, y, x1, y1, x0, y0, w, d, c[3];
-        int px, py;
-        if (ed_screen(p, &x, &y) || ed_screen(m->can[i].p, &x0, &y0) || ed_screen(top, &x1, &y1)) continue;
-        w = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
-        w = w > 0 ? ((mx - x0) * (x1 - x0) + (my - y0) * (y1 - y0)) / w : 0;
-        w = w < 0 ? 0 : w > 1 ? 1 : w;
-        x0 += w * (x1 - x0) - mx; y0 += w * (y1 - y0) - my;
-        d = x0 * x0 + y0 * y0;
-        if (d >= bd) continue;
-        to_cam(p, 1, c, f, r, u);
-        px = (int)(x * (float)G.rw / (float)G.tw); py = (int)(y * (float)G.rh / (float)G.th);
-        if (px < 0 || py < 0 || px >= G.rw || py >= G.rh || 1.0f / c[2] < G.zb[(size_t)py * G.rw + px] * 0.97f) continue;
-        bd = d; best = i;
-    }
+    for (i = 0; m && i < m->n; i++)
+        if ((d = post_dist(m->can[i].p, 8, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
     return best;
 }
 
@@ -3378,7 +3397,7 @@ static void can_pick(int i)                     /* -1: none; it alone */
     G.csel = i;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.usel = -1;
 }
 
 /* where a can goes for a point on a surface: `up` over the ground, or as far from a wall */
@@ -3469,24 +3488,34 @@ static void can_edit(const float d[3], int type, int del, char *msg, size_t msgn
     cans_changed(del ? "Removed" : type >= 0 ? "Changed" : "Moved", msg, msgn);
 }
 
-/* m52: the height of the picked one, the one being moved, or those being added, by its number: a run of changes is one undo */
-static void can_height_edit(struct nk_context *ctx, char *msg, size_t msgn)
+/* m52: a thing's height as a number: what's on the mouse (held: it goes there with it), or where p is. Its change for p; *first: the
+ * first of a run of changes to `who`, which are one undo */
+static float height_field(struct nk_context *ctx, float *held, const float p[3], int who, int *first)
 {
     static Uint64 typed;
     static int of = -1, undos;
-    JCMission *m = cans_here();
-    float *held = G.cnew >= 0 ? &G.cup : G.cgrab ? &G.cfrom : NULL, h, h0;
+    float h, h0;
     int ground = 1;
-    if (!m || (!held && (G.csel < 0 || G.csel >= m->n))) { nk_label(ctx, "", NK_TEXT_LEFT); return; }
     if (held) h = *held;
-    else if (can_height(m->can[G.csel].p, &h)) { h = m->can[G.csel].p[1]; ground = 0; }      /* none under it: where it is */
+    else if (can_height(p, &h)) { h = p[1]; ground = 0; }      /* none under it: where it is */
     h0 = h;
     nk_property_float(ctx, ground ? "#Height:" : "#Y:", ground ? 0 : -100000.0f, &h, 100000.0f, 1.0f, 0.25f);
-    if (h == h0) return;
-    if (held) { *held = h; return; }            /* it goes there with the mouse */
-    if (of != G.csel || undos != G.nundo || !G.nundo || SDL_GetTicks64() - typed > 700) { if (can_snap()) return; }
-    of = G.csel; undos = G.nundo; typed = SDL_GetTicks64();
-    m->can[G.csel].p[1] += h - h0;
+    if (h == h0) return 0;
+    if (held) { *held = h; return 0; }
+    *first = of != who || undos != G.nundo || !G.nundo || SDL_GetTicks64() - typed > 700;
+    of = who; undos = G.nundo + (*first && G.nundo < 64); typed = SDL_GetTicks64();
+    return h - h0;
+}
+
+static void can_height_edit(struct nk_context *ctx, char *msg, size_t msgn)
+{
+    JCMission *m = cans_here();
+    float *held = G.cnew >= 0 ? &G.cup : G.cgrab ? &G.cfrom : NULL, d;
+    int first = 0;
+    if (!m || (!held && (G.csel < 0 || G.csel >= m->n))) { nk_label(ctx, "", NK_TEXT_LEFT); return; }
+    d = height_field(ctx, held, held ? NULL : m->can[G.csel].p, G.csel, &first);
+    if (d == 0 || (first && can_snap())) return;
+    m->can[G.csel].p[1] += d;
     cans_changed("Moved", msg, msgn);
 }
 
@@ -3494,11 +3523,12 @@ static void can_new(int type, char *msg, size_t msgn)   /* start adding them (-1
 {
     if (G.cgrab) can_ungrab();
     if (G.ggrab) graf_ungrab();
+    if (G.ugrab) soul_ungrab();
     if (type >= 0 && (!cans_on() || jcan_list(&G.cans, G.mis_sel) < 0)) {
         snprintf(msg, msgn, "This mission puts out no cans: none can be added.");
         type = -1;
     }
-    if (type >= 0) { can_pick(-1); G.gsel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
+    if (type >= 0) { can_pick(-1); G.gsel = G.usel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
     G.cnew = type;
     G.cok = 0;
     G.need = 1;
@@ -3517,6 +3547,114 @@ static void cans_to_all(char *msg, size_t msgn)
     G.gdirty = 1; G.leave_ask = 0;
 }
 
+/* ---- m54: the mission's graffiti souls (jsouls.h): picked and moved, with their cameras ---- */
+
+static JSl *soul_here(void) { return souls_on() && G.usel >= 0 && G.usel < G.souls.mis[G.mis_sel].n ? &G.souls.mis[G.mis_sel].s[G.usel] : NULL; }
+
+static int soul_at(float mx, float my)          /* the one under the mouse, within 12 pixels, not behind a wall; -1 none */
+{
+    const JSMis *m = souls_on() ? &G.souls.mis[G.mis_sel] : NULL;
+    float bd = 144, d;
+    int i, best = -1;
+    for (i = 0; m && i < m->n; i++) {
+        const float low[3] = { m->s[i].p[0], m->s[i].p[1] - 6, m->s[i].p[2] };
+        if ((d = post_dist(low, 12, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+static void soul_pick(int i)                    /* -1: none; it alone */
+{
+    G.usel = i;
+    G.need = 1;
+    if (i < 0) return;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = -1;
+}
+
+static int soul_snap(void)                      /* the souls as they are, before a change: 0, or -1 no memory */
+{
+    struct Undo *u = undo_new();
+    if (!(u->souls = jsoul_state(&G.souls))) return -1;
+    G.nundo++;
+    return 0;
+}
+
+static void soul_changed(const char *what, char *msg, size_t msgn)
+{
+    const int all = jsoul_alike(&G.souls, G.mis_sel, G.usel);
+    snprintf(msg, msgn, "%s in mission %04d%s. Save to keep it.%s", what, G.misno[G.mis_sel], all > 1 ? " only" : "",
+             jsoul_seen(soul_here(), &G.s) ? "" : " A wall is in its camera's way: turn the camera, or move the soul.");
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+static void soul_grab(void)
+{
+    const JSl *so = soul_here();
+    if (!so || G.ugrab || soul_snap()) return;
+    G.ugrab = 1;
+    G.ufrom = *so;
+    if (can_height(so->p, &G.uup)) G.uup = SOUL_UP;     /* it keeps its height */
+}
+
+static void soul_ungrab(void)                   /* back where it was */
+{
+    if (!G.ugrab) return;
+    G.ugrab = 0;
+    if (G.nundo && G.undo[G.nundo - 1].souls) { jsoul_set_state(&G.souls, G.undo[G.nundo - 1].souls); undo_free(&G.undo[--G.nundo]); }
+    G.need = 1;
+}
+
+static void soul_drop(char *msg, size_t msgn)
+{
+    if (G.ugrab == 1) { soul_ungrab(); return; }
+    if (!G.ugrab) return;
+    G.ugrab = 0;
+    soul_changed("Moved", msg, msgn);
+}
+
+static void soul_follow(float mx, float my)     /* along the surfaces under the mouse */
+{
+    JSl *so = soul_here();
+    float p[3];
+    if (!so) { soul_ungrab(); return; }
+    if (can_place(mx, my, G.uup, p) || !memcmp(p, so->p, 12)) return;
+    jsoul_place(so, &G.ufrom, p, &G.s);
+    G.ugrab = 2;
+    G.need = 1;
+}
+
+/* the picked one raised (with its camera), or its camera turned round it */
+static void soul_edit(float up, float deg, char *msg, size_t msgn)
+{
+    JSl *so = soul_here();
+    if (!so) return;
+    soul_drop(msg, msgn);
+    if (soul_snap()) return;
+    if (deg != 0) jsoul_turn(so, deg);
+    so->p[1] += up; so->cam[0][1] += up; so->cam[1][1] += up;
+    soul_changed(deg != 0 ? "Camera turned" : "Moved", msg, msgn);
+}
+
+static void soul_to_all(char *msg, size_t msgn)
+{
+    if (!soul_here() || soul_snap()) return;
+    snprintf(msg, msgn, "Put there in all %d missions. Save to keep it.", jsoul_to_all(&G.souls, G.mis_sel, G.usel));
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+static void soul_look(void)                     /* the view where its camera stops, looking at it */
+{
+    const JSl *so = soul_here();
+    float d[3];
+    int k;
+    if (!so) return;
+    for (k = 0; k < 3; k++) d[k] = so->p[k] - so->cam[1][k];
+    memcpy(G.pos, so->cam[1], 12);
+    G.yaw = atan2f(d[0], d[2]);
+    G.pitch = atan2f(d[1], sqrtf(d[0] * d[0] + d[2] * d[2]));
+    G.need = 1;
+}
+
 /* mission i's files with what changed: 1 written, 0 nothing to, -1 couldn't: then neither was changed */
 static int mis_save_one(int i, const char *dir)
 {
@@ -3529,7 +3667,7 @@ static int mis_save_one(int i, const char *dir)
     pjoin(p, dir, G.mfile[i].file);
     old = (uint8_t *)read_file(p, &osz);
     if (old && osz == G.mfile[i].size && !jmf_open(&f, old, G.mfile[i].size0)
-            && (g < 0 || !jg_write(&G.graf, g, old, osz, &f)) && !jcan_write(&G.cans, i, old, osz, &f))
+            && (g < 0 || !jg_write(&G.graf, g, old, osz, &f)) && !jcan_write(&G.cans, i, old, osz, &f) && !jsoul_write(&G.souls, i, old, osz, &f))
         r = f.n != osz || memcmp(f.b, old, osz) != 0;
     if (r > 0 && g >= 0 && jg_moved(&G.graf, g)) {      /* m46: the paint too, in its .dat */
         int q;
@@ -3556,7 +3694,7 @@ static int mis_save_one(int i, const char *dir)
     return r;
 }
 
-/* the missions whose graffiti or cans changed written again. 0 done, else msg says what */
+/* the missions whose graffiti, cans or souls changed written again. 0 done, else msg says what */
 static int mis_save(char *msg, size_t msgn)
 {
     char md[LPATH], dir[LPATH];
@@ -3585,6 +3723,7 @@ static int save_all(char *msg, size_t msgn)
     int r = 0, g;
     graf_drop(gm, sizeof gm);                   /* m46: one that's being moved stays where it is */
     can_drop(gm, sizeof gm);
+    soul_drop(gm, sizeof gm);
     g = G.gdirty;
     if (g) r = mis_save(gm, sizeof gm);
     if (G.dirty) {
@@ -3690,6 +3829,15 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (sscanf(tok, "cmove %f %f %f", &a, &b2, &c) == 3) { const float dv[3] = { a, b2, c }; can_edit(dv, -1, 0, msg, msgn); }
         else if (sscanf(tok, "ctype %d", &k) == 1) can_edit(NULL, k, 0, msg, msgn);
         else if (sscanf(tok, "cup %f", &a) == 1) G.cup = a;
+        else if (sscanf(tok, "usel %d", &k) == 1) soul_pick(k);     /* m54 */
+        else if (sscanf(tok, "uput %f %f %f", &a, &b2, &c) == 3) {
+            const float at[3] = { a, b2, c };
+            JSl *so = soul_here();
+            if (so) { soul_grab(); k = jsoul_place(so, &G.ufrom, at, &G.s); G.ugrab = 2; soul_drop(msg, msgn); printf("soul placed: %d, seen %d\n", k, jsoul_seen(so, &G.s)); }
+        }
+        else if (sscanf(tok, "uturn %f", &a) == 1) soul_edit(0, a, msg, msgn);
+        else if (sscanf(tok, "uup %f", &a) == 1) soul_edit(a, 0, msg, msgn);
+        else if (!strncmp(tok, "uall", 4)) soul_to_all(msg, msgn);
         else if (!strncmp(tok, "cdel", 4)) can_edit(NULL, -1, 1, msg, msgn);
         else if (sscanf(tok, "cadd %d %f %f %f", &k, &a, &b2, &c) == 4) {
             can_new(k, msg, msgn);
@@ -4003,6 +4151,37 @@ static int btn_on(struct nk_context *ctx, const char *label, int on)
     return r;
 }
 
+/* m54: the picked soul */
+static void soul_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
+{
+    JSl *so = soul_here();
+    const int all = jsoul_alike(&G.souls, G.mis_sel, G.usel);
+    char nm[32], t[80];
+    float d;
+    int first = 0;
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    jsoul_name(so->id, nm, sizeof nm);
+    nk_labelf(ctx, NK_TEXT_LEFT, "Graffiti soul: gives %s", nm);
+    d = height_field(ctx, G.ugrab ? &G.uup : NULL, so->p, 1000000 + G.usel, &first);
+    if (d != 0 && !(first && soul_snap())) {
+        so->p[1] += d; so->cam[0][1] += d; so->cam[1][1] += d;
+        soul_changed("Moved", msg, msgn);
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (btn_on(ctx, G.ugrab ? "Click to drop it" : "Move (G)", G.ugrab)) soul_grab();
+    if (nk_button_label(ctx, "Deselect (Esc)")) { soul_drop(msg, msgn); soul_pick(-1); return; }
+    if (nk_button_label(ctx, "Turn camera ([)")) soul_edit(0, 15, msg, msgn);
+    if (nk_button_label(ctx, "Turn camera (])")) soul_edit(0, -15, msg, msgn);
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (nk_button_label(ctx, "Look from its camera")) soul_look();
+    if (all > 1) {
+        if (!G.ugrab && jsoul_same(&G.souls, G.mis_sel, G.usel) < all) {
+            snprintf(t, sizeof t, "Put it here in all %d missions", all);
+            if (nk_button_label(ctx, t)) soul_to_all(msg, msgn);
+        } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, nk_rgb(150, 150, 160), G.ugrab ? "Right click puts it back" : "The same in all %d missions", all);
+    }
+}
+
 /* m32: what a rail is, a part at a time: its flags as chosen (only the part changed is touched) */
 static uint32_t rail_options(struct nk_context *ctx, float row, uint32_t v)
 {
@@ -4093,16 +4272,16 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "Q / E", "Down / up" },
         { "Shift (held)", "Move faster" },
         { "#Picking", "" },
-        { "Click", "Pick a prop, a rail, a graffiti, a can or a map piece" },
+        { "Click", "Pick a prop, rail, graffiti, can, soul or map piece" },
         { "Shift+click", "Add or take away a map piece" },
         { "T", "Add the pieces it touches" },
         { "I", "Add the pieces inside it" },
         { "Esc", "Deselect (or drop what's moving)" },
         { "#Changing what's picked", "" },
         { "G", "Move it with the mouse, click to drop" },
-        { "", "(graffiti and cans go over walls and floors)" },
+        { "", "(graffiti, cans, souls: over walls and floors)" },
         { "Right click", "Put it back (while moving)" },
-        { "[ / ]", "Turn 15 degrees left / right" },
+        { "[ / ]", "Turn 15 degrees (a soul: its camera)" },
         { "Shift+[ / ]", "Turn 90 degrees" },
         { "Page Up / Down", "Raise / lower 1 (Shift: 10)" },
         { "Ctrl+D", "Copy (a graffiti or can: another like it)" },
@@ -4262,6 +4441,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
         }
 
+        if (soul_here()) soul_panel(ctx, row, msg, msgn);   /* m54 */
         if (cans_on() && (G.csel >= 0 || G.cnew >= 0)) {    /* m51 */
             static const int ty[3] = { JC_YELLOW, JC_BLUE, JC_RED2 };
             static const char *const nm[3] = { "Yellow", "Blue", "Red" };
@@ -4334,9 +4514,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
             if (nk_button_label(ctx, "Delete (Del)")) obj_delete();
             if (nk_button_label(ctx, "Deselect (Esc)")) obj_unpick();
-        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0) {
+        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0 && !soul_here()) {
             nk_layout_row_dynamic(ctx, row - 10, 1);
-            nk_label_colored(ctx, graf_on() || cans_on() ? "Click anything to pick it" : "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
+            nk_label_colored(ctx, graf_on() || cans_on() || souls_on() ? "Click anything to pick it" : "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
             if (graf_on() && graf_mis() >= 0) {         /* m50 */
                 int k;
                 nk_label_colored(ctx, "Add a graffiti:", NK_TEXT_LEFT, dim);
@@ -4660,6 +4840,14 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     if (KEYHIT(SDL_SCANCODE_DELETE)) { if (G.rpt >= 0) rail_delete_point(); else rail_delete(); }
                 }
+                if (soul_here()) {                    /* m54 */
+                    const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
+                    if (!ctrl && KEYHIT(SDL_SCANCODE_G)) soul_grab();
+                    if (up != 0 && G.ugrab) G.uup = fmaxf(G.uup + up, 0);
+                    else if (up != 0) soul_edit(up, 0, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_LEFTBRACKET)) soul_edit(0, shift ? 90.0f : 15.0f, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET)) soul_edit(0, shift ? -90.0f : -15.0f, msg, msgn);
+                }
                 if (cans_on() && (G.cgrab || G.cnew >= 0)) {    /* m52: while it's on the mouse */
                     float *h = G.cgrab ? &G.cfrom : &G.cup;
                     *h = fmaxf(*h + ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f), 0);
@@ -4699,6 +4887,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.cgrab) can_ungrab();
                     else if (G.cnew >= 0) can_new(-1, msg, msgn);
                     else if (G.csel >= 0) can_pick(-1);
+                    else if (G.ugrab) soul_ungrab();
+                    else if (G.usel >= 0) soul_pick(-1);
                     else if (G.brush) brush_set(0);
                     else if (G.rpt >= 0) G.rpt = -1;
                     else if (G.rsel >= 0) rail_pick(-1);
@@ -4719,6 +4909,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     }
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) { obj_ungrab(); G.need = 1; }
                 }
+                if (G.ugrab) {                        /* m54 */
+                    if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) soul_ungrab();
+                    else if (!G.need && !G.moving) soul_follow(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
+                }
                 if (G.cgrab || G.cnew >= 0) {         /* m51 */
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT) && G.cgrab) can_ungrab();
                     else if (G.cnew >= 0 && nk_input_is_mouse_released(in, NK_BUTTON_RIGHT) && fabsf(in->mouse.pos.x - in->mouse.buttons[NK_BUTTON_RIGHT].clicked_pos.x) < 4
@@ -4736,6 +4930,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     if (G.grab) G.grab = 0;          /* dropped there */
                     else if (G.ggrab) { if (!G.pmoved) graf_drop(msg, msgn); }   /* a drag looks around */
                     else if (G.cgrab) { if (!G.pmoved) can_drop(msg, msgn); }
+                    else if (G.ugrab) { if (!G.pmoved) soul_drop(msg, msgn); }
                     else if (G.cnew >= 0) { if (!G.pmoved) can_put(msg, msgn); }
                     else if (G.draw) {                /* m29j: a point of the rail */
                         if (!G.pmoved && G.dok && G.dn < 512) {
@@ -4752,10 +4947,12 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                             else { brush_mark(t); brush_paint(); }
                         }
                     }
+                    else if (!G.pmoved && !shift && soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)    /* m54 */
+                        soul_pick(soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
                     else if (!G.pmoved && !shift && can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)     /* m51: a can before what's behind it */
                         can_pick(can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
                     else if (!G.pmoved) {             /* a click: the prop or piece under it, or none */
-                        G.csel = -1;
+                        G.csel = G.usel = -1;
                         uint32_t id = G.hover, l = id >> 28, ti = id & 0x0FFFFFFFu;
                         int pk = -1, rl = shift ? -1 : rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                         rail_pick(rl);                  /* m34: a rail before what it lies on */
@@ -4800,7 +4997,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
             }
-            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
             if (G.brush && !G.press) brush_mark((G.hover >> 28) == ID_COLL ? (int)(G.hover & 0x0FFFFFFFu) : -1);   /* m38 */
             if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
