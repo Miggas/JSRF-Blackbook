@@ -9,19 +9,22 @@
 
 **A modding tool for Jet Set Radio Future.** Repaint its textures and graffiti, swap its models, replace its music and sounds, and edit its stages, right in your game folder. For Windows and Linux (Steam Deck included).
 
-It edits the game's own files in their own formats, for [JSRF Rewired](https://github.com/Miggas/jsrf-rewired) and the [JSRF recomp](https://github.com/Miggas/JSRF-Recomp). You need your own copy of the game: none of its files are included.
+It edits the game's own files in their own formats, for [JSRF Rewired](https://github.com/Miggas/JSRF-Rewired) and the older [JSRF recomp](https://github.com/Miggas/JSRF-Recomp). You need your own copy of the game: none of its files are included.
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and cut openings into walls. Make a new stage, blank, a copy, or from an .obj file, and ways into it.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story (from Stages) or in one mission (from Missions).
+- **Stages:** the whole stage in 3D. Move, copy and delete props and pieces of the map, draw grind rails, paint what each surface does, and cut openings into walls.
+- **New stages:** blank, a copy of one, or your own map from an `.obj` file, with ways in and out.
+- **Missions:** graffiti, spray cans, souls, spawns, ways out, cameras, parked cars and the crowd, changed in the whole story or in a single mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
+
+**Contents:** [Start](#start) · [Textures and graffiti](#textures-and-graffiti) · [Models](#models) · [Stages](#stages) · [New stages](#new-stages) · [Missions](#missions) · [Sounds and music](#sounds-and-music) · [Build](#build) · [Support](#support) · [Credits](#credits)
 
 ## Start
 
 1. Put `jsrf_blackbook` in the game folder, beside `Media`, and start it: it finds the game by itself. (It does in the JSRF recomp's launcher folder too.) Anywhere else, press **Choose...** and pick the game folder.
-2. Pick a tab and a file: Characters, Graffiti, Stages, Objects, Cutscenes, Menus & HUD, Sounds.
+2. Pick a tab and a file: Characters, Graffiti, Stages, Missions, Objects, Cutscenes, Menus & HUD or Sounds.
 
 A change is saved into the game's file. Before a file's first change, its original is copied to `Blackbook files/mod_backups` in the game folder. **Restore original** puts back one file, **Restore all** every one. Everything the tool makes (backups, edits, exports) is in `Blackbook files`.
 
@@ -106,7 +109,7 @@ A new stage has no map on the pause screen, which may show another place's name,
 
 ### From an .obj file
 
-Choose the file, or drop it on the **Stages** list. The window says how big the map will be in the game: somebody there is 18 high. **Scale** starts at 10, for a map made in metres. In Blender, export with **Triangulated Mesh** or without, and with materials; its own axes (Y up) are right, and **Z is up in it** is for files that have it so. **Mirror it** and **Seen from both sides** are for maps that come out the wrong way round or full of holes.
+Choose the file, or drop it on the **Stages** list. The window says how big the map will be in the game: somebody there is 18 high. **Scale** starts at 10, for a map made in metres. From Blender, export with materials and leave the axes as they are (Y up); faces don't have to be triangles. **Z is up in it** is for files that have it so. **Mirror it** and **Seen from both sides** are for maps that come out the wrong way round or full of holes.
 
 - **Textures** come from the .mtl file beside it (PNG, JPG, TGA, BMP), made square and up to the size you pick. One with transparent parts is seen through. A map can have 240, each used by any number of faces. A material without one gets its colour.
 - **Collision** is made from every face, by the way it faces: floor, wall or ceiling. A detailed map should have a simpler one of its own: in `name_collision.obj` beside `name.obj`, or as objects in the same file with `collision` in their name, along with `nocol` in the names of what's only seen. The game can stop where too many faces are close together, and you're told when it's far more than its own stages have.
@@ -131,7 +134,7 @@ What happens on a stage is in its missions, not in the stage. Pick one, by chapt
 
 Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Its marks go in front of the walls it lands on. Put it where the player can get to: up to about 45 above the ground, it can be sprayed from the ground.
 
-A new one appears with the graffiti that most of the stage's missions use. The game's save has room for 77 in each stage; the fullest has 65. A mission that waits for graffiti to be sprayed keeps at least one.
+A new graffiti appears with those that most of the stage's missions use. The game's save has room for 77 in each stage; the fullest has 65. A mission that waits for graffiti to be sprayed keeps at least one.
 
 **Spray cans** are posts in their colour: yellow gives 1 can, blue 5, and red gives health. Click one to pick it.
 
@@ -155,13 +158,13 @@ From **Missions**, a soul moved is in another place in that mission alone. Souls
 - **Turn**: [ and ], **Direction**, or **Face my way** for the way the view looks. **Look from it** goes behind it.
 - Several are often on the same spot, and are moved together.
 
-They can't be added or removed: the game goes by their numbers. A graffiti stop that is moved doesn't take along the spawn you come back at.
+They can't be added or removed by themselves, as the game goes by their numbers: only a new way out brings its own. A graffiti stop that is moved doesn't take along the spawn you come back at.
 
 **Trigger lines** (yellow, in **Ways out**), **Fall-out areas** (purple, in **Spawns**), **Parked cars** (blue) and **The crowd** (pink, both in **Traffic**) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
 
 - **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be removed: the game goes by their numbers.
 - **Ways out** are trigger lines that lead to another mission. **Leads to** chooses which, of the same chapter, and **At spawn** where you come in. **Add a way out** puts a new one where the middle of the view is, as wide as the space between the walls there, up to 200. **Make it a way out** turns another line into one (what it did before is gone), and **Close this way out** makes it lead nowhere. These save at once; Undo doesn't take them back.
-- A new way out has what the game's have: a **spawn** to come in at, skating from it, a place to skate off to when you leave, and a **camera** that watches both. They go along when the line is moved or turned, stopping short of walls, and can be moved on their own like any other. One made before this has a button for them, **Add its spawns and camera**. If it leads to a stage made here, that stage's way back leads to it; with more than one way in, **Its way back: to here** chooses.
+- A new way out has what the game's have: a **spawn** to come in at, skating from it, a place to skate off to when you leave, and a **camera** that watches both. They go along when the line is moved or turned, stopping short of walls, and can be moved on their own like any other. One without them has a button, **Add its spawns and camera**. If it leads to a stage made here, that stage's way back leads to it; with more than one way in, **Its way back: to here** chooses.
 - **Fall-out areas** put you back at their purple post. Their corners can be moved, areas removed (Del), and more added (Ctrl+D) that go to the same post. One under a floor is picked by its line to the post.
 - **Parked cars**: **Add a car** when nothing is picked, or Ctrl+D for more like one. **Model** changes which car it is. One put on a slope lies along it.
 - **The crowd**: **Add somebody**, or Ctrl+D. **Who** and **Doing** are the game's own numbers (0 to 5 walk, 6 to 25 mostly stand). Click a point of a picked path to move it, cut it, or add another after it.
@@ -176,7 +179,7 @@ What's shown of cars and people is where they are, not their models.
 - The camera or the point goes along with its box unless you untick it.
 - While you're in one camera's box, another's over it does nothing until you've left both.
 
-They can't be added or removed: the game goes by their numbers.
+They can't be added or removed by themselves either: only a new way out brings a camera.
 
 ## Sounds and music
 
@@ -188,6 +191,10 @@ Click the waveform to play from there. **Export WAV** and **Import WAV** (or dro
 - Linux: `./build.sh` (needs SDL2, which SteamOS and desktop Linux have)
 
 Both download the compiler (Zig) into `deps/` the first time.
+
+## Support
+
+If you like the tool, you can support it on [Ko-fi](https://ko-fi.com/miggas).
 
 ## Credits
 
