@@ -116,7 +116,7 @@ static int is_custom(const NSGame *g, const char *stage)
 int ns_make(const NSGame *g, int from, int stage, int blank, char *msg, size_t msgn)
 {
     static const char *const ends[] = { "_.bin", "_t.bin", "_t.dat" };
-    static const float line[12] = { -200, 300, -960, 200, 300, -960, 200, 0, -960, -200, 0, -960 };     /* near the floor's edge behind the start, crossed going off it */
+    static const float line[12] = { -100, 150, -480, 100, 150, -480, 100, 0, -480, -100, 0, -480 };     /* near the floor's edge behind the start, crossed going off it */
     const int custom = is_custom(g, stage_of(g, from)), to = jnm_in_custom(stage), no = ns_free_number(g, from / 100);
     const char *why = NULL;
     char rel[96], nm[24];
@@ -138,7 +138,7 @@ int ns_make(const NSGame *g, int from, int stage, int blank, char *msg, size_t m
     if (!mb || !md || nm_d < JNM_NO_PAINT) why = "its mission can't be read";
     else if (jnm_copy(&mf, mb, nm_b, stage)) why = "its mission isn't as expected";
     else if (blank) {
-        const float at[3] = { 0, 1, -600 };
+        const float at[3] = { 0, 1, -300 };
         JSBin like;
         char err[200];
         float eye[3] = { 0, 0, 0 };

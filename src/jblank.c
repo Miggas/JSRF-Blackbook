@@ -53,7 +53,7 @@ static void box(Shape *s, float x0, float y0, float z0, float x1, float y1, floa
 /* a quarter pipe: r high, w wide, up towards +z, with a back and a ledge */
 static void pipe(Shape *s, float x, float z, float r, float w)
 {
-    const float back = z + r + 24;
+    const float back = z + r + 12;
     float y0 = 0, z0 = z;
     int i;
     for (i = 1; i <= 8; i++) {
@@ -131,8 +131,8 @@ static void model(Buf *o, int id, const Shape *s, const float light[3])
         for (j = 0; j < 4; j++) {
             const float *p = s->s[i].p[j];
             for (k = 0; k < 3; k++) f32(o, p[k]);
-            if (fabsf(n[1]) > 0.5f) { f32(o, p[0] / 64); f32(o, p[2] / 64); }
-            else { f32(o, (fabsf(n[0]) > fabsf(n[2]) ? p[2] : p[0]) / 64); f32(o, -p[1] / 64); }
+            if (fabsf(n[1]) > 0.5f) { f32(o, p[0] / 32); f32(o, p[2] / 32); }
+            else { f32(o, (fabsf(n[0]) > fabsf(n[2]) ? p[2] : p[0]) / 32); f32(o, -p[1] / 32); }
             f32(o, lit); f32(o, 0);
         }
     }
@@ -238,11 +238,11 @@ int jbl_make(const JSBin *like, const float at[3], uint8_t **bin, size_t *nbin, 
         const float p[3] = { x, 0, z }, q[3] = { x, 0, z + g }, r[3] = { x + g, 0, z + g }, u[3] = { x + g, 0, z };
         side(&s[0], FLOOR, p, q, r, u);
     }
-    box(&s[1], 256, 0, 256, 384, 96, 384, 0);
-    box(&s[2], -160, 0, 288, 32, 20, 416, 0);
-    box(&s[3], -640, 0, 384, -256, 160, 408, 0);
-    box(&s[4], -448, -8, -64, -320, 0, 128, 64);      /* its low end level with the floor */
-    pipe(&s[5], 512, -128, 128, 320);
+    box(&s[1], 128, 0, 128, 192, 48, 192, 0);        /* somebody is about 18 high */
+    box(&s[2], -80, 0, 144, 16, 10, 208, 0);
+    box(&s[3], -320, 0, 192, -128, 80, 204, 0);
+    box(&s[4], -224, -4, -32, -160, 0, 64, 32);      /* its low end level with the floor */
+    pipe(&s[5], 256, -64, 64, 160);
     s[0].tex = TEX_FLOOR;
     for (i = 1; i < N; i++) s[i].tex = TEX_BLOCK;
 

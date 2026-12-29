@@ -17,7 +17,7 @@ int  jnm_can_empty(const uint8_t *b, size_t n); /* it has all an empty one needs
 /* its copy, for stage `stage` (11). The area's map isn't loaded with it: the game would look for the new stage's in it, past its
  * end, on the pause screen; without it, it draws none. 0, -1 */
 int  jnm_copy(JMFile *f, const uint8_t *b, size_t n, int stage);
-/* and emptied: nobody and nothing in it, everybody starts at `at` facing north, below the floor (y -400) is a fall-out
+/* and emptied: nobody and nothing in it, everybody starts at `at` facing north, below the floor (y -200) is a fall-out
  * back there, and one trigger line, at `line` (four corners), leads to mission `back`, spawn `spawn` */
 int  jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int spawn);
 

@@ -105,7 +105,7 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
         uint8_t *r = f->b + o + SPAWN * i;
         const uint32_t kind = u32(r);
         if (kind != 1) { point(r + 8, at[0], at[1], at[2]); w32(r + 20, 0); w32(r + 24, 0); w32(r + 28, 0); }
-        if (kind) point(r + 32, at[0], at[1], at[2] + (kind == 2 ? 100.0f : 0));
+        if (kind) point(r + 32, at[0], at[1], at[2] + (kind == 2 ? 50.0f : 0));
     }
     for (k = 0; k < 4; k++) {                               /* the lists more can be put in: kept, with none in them */
         c = list(f->b, f->n, lists[k], 8, &o);
@@ -129,7 +129,7 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     set_list(f, B_EXITS, o, 1);
     if (!(q = jmf_tail(f, LINE)) || !(o = jmf_tail(f, FALL))) return -1;
     {                                                       /* crossed going down */
-        static const float all[12] = { -20000, -400, -20000, 20000, -400, -20000, 20000, -400, 20000, -20000, -400, 20000 };
+        static const float all[12] = { -20000, -200, -20000, 20000, -200, -20000, 20000, -200, 20000, -20000, -200, 20000 };
         corners(f->b + q, all);
     }
     w32(f->b + o, 2); w32(f->b + o + 4, q); w32(f->b + o + 8, 1);
