@@ -144,7 +144,7 @@ These too are only changed in the mission shown. **These cans in all missions** 
 
 A soul is moved in the mission shown; **Put it here in all missions** does it for the others, so it doesn't change place between chapters. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
 
-**Spawns** are green posts, with an arrow the way you face; yellow ones are where you skate to by yourself, on coming in or when turned back at a closed way. Purple ones (**Fall-out warps**) are where falling out puts you back. Click one to see what the game uses it for.
+**Spawns** are green posts, with an arrow the way you face; yellow ones are where you skate to by yourself, on coming in or when turned back at a closed way. Purple ones (**Fall-out warps**) are where falling out puts you back. Point at one to see its number, the one **At spawn** goes by for a way out; click it to see what the game uses it for too.
 
 - **Move**: G, then click where it goes. Page Up, Page Down and **Height** raise and lower it. One you come in at has two ends, its place and where it skates to: each is moved apart, and it keeps facing its way.
 - **Turn**: [ and ], **Direction**, or **Face my way** for the way the view looks. **Look from it** goes behind it.

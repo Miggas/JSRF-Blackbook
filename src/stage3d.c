@@ -136,6 +136,7 @@ static struct {
     int tsel, tpt, tgrab;                  /* the one picked (-1), a point of it (-1 all); it follows the mouse (2 once moved) */
     int tlevel; float tup;                 /* it goes level, there being no ground under it; its height over the ground */
     JSpots spots;                          /* m56: their spawns, and where falling out puts you back */
+    int qhover, qhend;                     /* m64: the spawn under the mouse (-1), and which end */
     int qsel, qend, qgrab;                 /* the one picked (-1), its place or where it skates to (1); it follows the mouse (2 once moved) */
     float qup;                             /* its height over the ground while it does */
     JSouls souls;                          /* m54: their graffiti souls */
@@ -6211,28 +6212,50 @@ static void zone_panel(struct nk_context *ctx, float row, char *msg, size_t msgn
     }
 }
 
+/* m64: what a spawn is, with its number, the one ways out go by (At spawn). Fall-outs are numbered apart */
+static void spot_name(const JSpot *s, int end, char *out, size_t n)
+{
+    static const char *const name[4] = { "Spawn %d", "Spawn %d: skated to, when turned back", "Spawn %d, coming in", "After falling out, %d" };
+    snprintf(out, n, s->kind == SP_ENTER && end ? "Spawn %d: skated to, coming in" : name[s->kind], s->no);
+}
+
+static void add_number(char *out, size_t n, int no)        /* "3, 5" and one more; "..." when there's no room */
+{
+    const size_t l = strlen(out);
+    if (l + 16 < n) snprintf(out + l, n - l, "%s%d", l ? ", " : "", no);
+    else if (l + 6 < n && strcmp(out + l - 3, "...")) snprintf(out + l, n - l, ", ...");
+}
+
 /* m56: the picked spawn */
 static void spot_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
 {
-    static const char *const name[4] = { "Spawn", "Skated to, when turned back", "Spawn, coming in", "Spawn, after falling out" };
     const struct nk_color dim = nk_rgb(150, 150, 160);
     const int all = jspot_alike(&G.spots, G.mis_sel, G.qsel), n = G.spots.mis[G.mis_sel].n;
     JSpot *s = spot_here();
-    char t[96], said[4][64];
+    char t[96], said[6][64], by[6][32], here[64] = "";         /* by: the numbers it's said of; here: all on the spot */
     float d, a, a0, p[3];
     int first = 0, i, k, q, lines = 0, with = 0;
     nk_layout_row_dynamic(ctx, row - 6, 1);
-    nk_label(ctx, s->kind == SP_ENTER && G.qend ? "Skated to, coming in" : name[s->kind], NK_TEXT_LEFT);
+    spot_name(s, G.qend, t, sizeof t);
+    nk_label(ctx, t, NK_TEXT_LEFT);
     for (i = 0; i < n; i++) {                   /* what it's for, with those on the same spot */
+        const JSpot *o = &G.spots.mis[G.mis_sel].s[i];
         if (!jspot_with(&G.spots, G.mis_sel, G.qsel, G.qend, i)) continue;
+        add_number(here, sizeof here, o->no);
         with++;
-        for (k = 0; G.spots.mis[G.mis_sel].s[i].kind != SP_FALL && jspot_use(&G.spots, G.mis_sel, i, k, t, sizeof t); k++) {
+        for (k = 0; o->kind != SP_FALL && jspot_use(&G.spots, G.mis_sel, i, k, t, sizeof t); k++) {
+            if (!strncmp(t, "No use", 6) && i != G.qsel) continue;
             for (q = 0; q < lines && strcmp(said[q], t); q++) ;
-            if (q == lines && lines < 4 && (strncmp(t, "No use", 6) || (i == G.qsel && n))) snprintf(said[lines++], sizeof said[0], "%s", t);
+            if (q == 6) continue;
+            if (q == lines) { snprintf(said[lines++], sizeof said[0], "%s", t); by[q][0] = 0; }
+            add_number(by[q], sizeof by[0], o->no);
         }
     }
-    for (q = 0; q < lines; q++) if (lines == 1 || strncmp(said[q], "No use", 6)) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%s", said[q]);
-    if (with > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%d on this spot, moved together", with);
+    for (q = 0; q < lines; q++) {
+        if (with > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%s: %s", by[q], said[q]);
+        else nk_label_colored(ctx, said[q], NK_TEXT_LEFT, dim);
+    }
+    if (with > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "Moved together: %s", here);
     d = height_field(ctx, G.qgrab ? &G.qup : NULL, jspot_at(s, G.qend), 3000000 + 2 * G.qsel + G.qend, &first);
     if (d != 0 && !G.qgrab && !(first && spot_snap())) {
         memcpy(p, jspot_at(s, G.qend), 12); p[1] += d;
@@ -6944,7 +6967,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         struct nk_rect b;
         char hv[160];
         nk_layout_row_dynamic(ctx, row - 6, 1);
-        hover_text(hv, sizeof hv);
+        if (G.qhover >= 0 && G.mis_sel >= 0 && G.mis_sel < G.spots.nmis && G.qhover < G.spots.mis[G.mis_sel].n)
+            spot_name(&G.spots.mis[G.mis_sel].s[G.qhover], G.qhend, hv, sizeof hv);      /* m64 */
+        else hover_text(hv, sizeof hv);
         nk_label(ctx, hv[0] ? hv : "Point at something to see what it is.   F1: keyboard shortcuts", NK_TEXT_LEFT);
         nk_layout_row_dynamic(ctx, h - row - 30, 1);
         if (nk_widget(&b, ctx) != NK_WIDGET_INVALID) {
@@ -7298,11 +7323,15 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 nk_draw_image(nk_window_get_canvas(ctx), nk_rect(b.x, b.y, (float)G.tw, (float)G.th), &im, nk_rgb(255, 255, 255));
             }
             G.hover = 0;
+            G.qhover = -1;
             if (hover && G.idb && G.rw > 0) {
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
             }
             G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && !G.tgrab && !G.zgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            if (hover && !G.draw && !G.brush && !G.shape && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && !G.tgrab && !G.zgrab && G.cnew < 0 && !G.rdrag
+                && soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) < 0 && can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) < 0)
+                G.qhover = spot_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y, &G.qhend);       /* m64: as a click would pick */
             if (G.brush && !G.press) brush_mark((G.hover >> 28) == ID_COLL ? (int)(G.hover & 0x0FFFFFFFu) : -1);   /* m38 */
             if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
