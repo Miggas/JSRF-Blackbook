@@ -23,7 +23,7 @@ typedef struct {
 
 typedef struct { int ref; JThing *t; int n; float *p; int np, cap; } JTSet;
 
-typedef struct { uint32_t off, at, next; int n0, now, nnext; } JTList;  /* where it was read, how many fit there; where it is, how many it has; where jthing_write put it */
+typedef struct { uint32_t off, at, next; int n0, now, nnext, end; } JTList;  /* where it was read, how many fit there (and one that ends it); where it is, how many it has; where jthing_write put it */
 typedef struct { int spot, what, a; } JTUse;
 typedef struct {
     int no, group;                      /* its number; missions that may have the same: story, test runs ... */
@@ -34,6 +34,7 @@ typedef struct {
     uint32_t *path; int npath;          /* where each walker's points were read: by list, then number */
     JTSet *now, *was;
     JTUse *use; int nuse;
+    int cars;                           /* m59: the parked cars' file it loads: 0 the first; -1 none */
 } JTMis;
 typedef struct { JTMis *mis; int nmis; int next; int *stage; int nstage; } JThings;     /* stage: number, stage of every mission */
 

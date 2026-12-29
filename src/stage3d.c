@@ -25,6 +25,8 @@
 #include "jspawns.h"
 #include "jthings.h"
 #include "jzones.h"
+#include "jexits.h"
+#include "jnewmis.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
@@ -92,6 +94,7 @@ static struct {
         void *spots;                           /* m56: the spawns: the same */
         void *things;                          /* m57: the exits, areas, cars and crowd: the same */
         void *zones;                           /* m58: the exit names and cameras: the same */
+        void *exits;                           /* m59: where the ways out lead: the same */
     } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
     int *pset, npset, cpset;               /* ... the pieces picked together */
@@ -121,6 +124,8 @@ static struct {
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
+    JExits exits;                          /* m59: where their ways out lead */
+    int spawns_no, spawns_n, spawns_at; char spawns_is[48];     /* a mission's spawns, how many; what one is */
     JZones zones;                          /* m58: their exit names and cameras */
     int zsel, zgrab, zend, zlevel;         /* the one picked (-1); it follows the mouse (2 once moved): its camera or its arrow's point (zend), not the box; it goes level */
     int zalone; float zup;                 /* a box moves without them; its height over the ground */
@@ -181,7 +186,7 @@ static void brush_reset(void)                   /* the triangles or their types 
 }
 static void pset_clear(void);
 static void rail_pick(int r);
-static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); jthing_state_free(u->things); free(u->zones); }
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); jthing_state_free(u->things); free(u->zones); free(u->exits); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -250,6 +255,7 @@ static void overview(void)
     G.need = 1;
 }
 
+static void mis_drop(void);
 int s3d_open(const char *dir, const char *name, char *err, size_t errn)
 {
     int k;
@@ -287,13 +293,10 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.rsel = G.rpt = G.hrail = -1; G.rdrag = 0;   /* m34 */
     G.srail0 = G.s.nrail;
     {                                           /* m29o */
-        int k9;
         jp_free(&G.cars);
-        for (k9 = 0; k9 < G.nmis; k9++) jp_mission_free(&G.msn[k9]);
-        free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
-        free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
-        G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jcan_free(&G.cans); jzone_free(&G.zones); G.zgrab = 0; jthing_free(&G.things); G.tgrab = 0; jspot_free(&G.spots); G.qsel = G.tsel = G.zsel = -1; G.qgrab = 0; jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
+        mis_drop();
+        G.cars_done = 0;
+        G.cup = CAN_UP;
         jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.ggrab = G.gnew = G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
@@ -773,6 +776,20 @@ static void cars_load(void)
     free(m.names);
 }
 
+/* m59: what's read of the missions forgotten */
+static void mis_drop(void)
+{
+    int i;
+    for (i = 0; i < G.nmis; i++) jp_mission_free(&G.msn[i]);
+    free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; free(G.mfile); G.mfile = NULL;
+    G.nmis = G.mis_done = G.mis_sel = 0;
+    jcan_free(&G.cans); jsoul_free(&G.souls); jspot_free(&G.spots); jthing_free(&G.things); jzone_free(&G.zones); jexit_free(&G.exits);
+    G.cgrab = G.ugrab = G.qgrab = G.tgrab = G.zgrab = G.ggrab = G.gnew = 0;
+    G.csel = G.cnew = G.usel = G.qsel = G.tsel = G.zsel = G.gsel = -1;
+    G.spawns_no = G.spawns_at = -1;
+    jg_free(&G.graf); free(G.ghere); G.ghere = NULL;
+}
+
 /* m29s: this stage's missions: those whose header names its stage number, the first time they're asked for */
 static void mis_load(void)
 {
@@ -823,7 +840,7 @@ static void mis_load(void)
                 if (!nf || jcan_mission_add(&G.cans, gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n) || jsoul_mission_add(&G.souls, (const uint8_t *)b, n)
                     || jspot_mission_add(&G.spots, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)
                     || jthing_mission_add(&G.things, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)
-                    || jzone_mission_add(&G.zones, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
+                    || jzone_mission_add(&G.zones, (const uint8_t *)b, n) || jexit_mission_add(&G.exits, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
                 snprintf(nf[G.nmis - 1].file, sizeof nf->file, "%s", m.names[i]);
                 nf[G.nmis - 1].size0 = nf[G.nmis - 1].size = n;
             }
@@ -1448,11 +1465,12 @@ static int ed_undo(void)
     if (G.zgrab) { zone_ungrab(); return 1; }   /* m58 */
     if (!G.nundo) return 0;
     u = &G.undo[--G.nundo];
-    if (u->cans || u->souls || u->spots || u->things || u->zones) {     /* m51, m54, m56 to m58: one of these alone */
+    if (u->cans || u->souls || u->spots || u->things || u->zones || u->exits) {     /* m51, m54, m56 to m59: one of these alone */
         if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
         else if (u->souls) jsoul_set_state(&G.souls, u->souls);
         else if (u->spots) jspot_set_state(&G.spots, u->spots);
         else if (u->zones) jzone_set_state(&G.zones, u->zones);
+        else if (u->exits) jexit_set_state(&G.exits, u->exits);
         else {
             const int n0 = G.mis_sel >= 0 && G.mis_sel < G.things.nmis ? G.things.mis[G.mis_sel].now->n : 0;
             jthing_set_state(&G.things, u->things);
@@ -4591,7 +4609,7 @@ static int mis_save_one(int i, const char *dir)
     old = (uint8_t *)read_file(p, &osz);
     if (old && osz == G.mfile[i].size && !jmf_open(&f, old, G.mfile[i].size0)
             && (g < 0 || !jg_write(&G.graf, g, old, osz, &f)) && !jcan_write(&G.cans, i, old, osz, &f) && !jsoul_write(&G.souls, i, old, osz, &f)
-            && !jspot_write(&G.spots, i, old, osz, &f) && !jthing_write(&G.things, i, old, osz, &f) && !jzone_write(&G.zones, i, old, osz, &f))
+            && !jspot_write(&G.spots, i, old, osz, &f) && !jthing_write(&G.things, i, old, osz, &f) && !jzone_write(&G.zones, i, old, osz, &f) && !jexit_write(&G.exits, i, old, osz, &f))
         r = f.n != osz || memcmp(f.b, old, osz) != 0;
     if (r > 0 && g >= 0 && jg_moved(&G.graf, g)) {      /* m46: the paint too, in its .dat */
         int q;
@@ -4639,6 +4657,190 @@ static int mis_save(char *msg, size_t msgn)
     G.gdirty = 0;
     snprintf(msg, msgn, "Saved in %d mission%s (the originals in mod_backups).", n, n == 1 ? "" : "s");
     return 0;
+}
+
+/* ---- m59: where trigger lines lead; new ones, and a new stage's mission in a chapter that has none ---- */
+
+static int exits_snap(void)
+{
+    struct Undo *u = undo_new();
+    if (!(u->exits = jexit_state(&G.exits))) return -1;
+    G.nundo++;
+    return 0;
+}
+
+static int stage_at(int no)                     /* the stage (11) a mission plays on; -1 there's no such mission */
+{
+    int i;
+    for (i = 0; i < G.things.nstage; i++) if (G.things.stage[2 * i] == no) return G.things.stage[2 * i + 1];
+    return -1;
+}
+
+/* mission no's file as it is */
+static uint8_t *mis_bytes(int no, const char *ext, size_t *n)
+{
+    char md[LPATH], rel[48], p[LPATH];
+    if (media_dir(md)) return NULL;
+    snprintf(rel, sizeof rel, "Mission" SEP "mssn%04d.%s", no, ext);
+    pjoin(p, md, rel);
+    return (uint8_t *)read_file(p, n);
+}
+
+/* the missions read again, the same one shown: what's undone of theirs before is gone */
+static void mis_again(void)
+{
+    const int no = G.misno[G.mis_sel];
+    int i, k;
+    for (i = k = 0; i < G.nundo; i++) {
+        struct Undo *u = &G.undo[i];
+        if (u->graf || u->cans || u->souls || u->spots || u->things || u->zones || u->exits) undo_free(u);
+        else G.undo[k++] = *u;
+    }
+    G.nundo = k;
+    mis_drop();
+    mis_load();
+    for (i = 0; i < G.nmis; i++) if (G.misno[i] == no) mis_pick(i);
+    G.need = 1;
+}
+
+/* the mission shown written with something added (jnewmis.h), what's unsaved with it. 0 done */
+static int mis_add(int (*add)(JMFile *f, const void *u), const void *u, char *msg, size_t msgn)
+{
+    JMFile f = { NULL, 0, 0, 0 };
+    char rel[64];
+    size_t n = 0;
+    uint8_t *b;
+    int r = -1;
+    if (G.gdirty && mis_save(msg, msgn)) return -1;
+    if (!(b = mis_bytes(G.misno[G.mis_sel], "bin", &n))) { snprintf(msg, msgn, "The mission's file can't be read."); return -1; }
+    if (!jmf_open(&f, b, n) && !add(&f, u)) {
+        snprintf(rel, sizeof rel, "Mission/%s", G.mfile[G.mis_sel].file);
+        r = s_saver(rel, f.b, f.n, s_saver_u);
+    }
+    free(b); jmf_free(&f);
+    if (r) snprintf(msg, msgn, "It couldn't be added: the mission's file isn't as expected, or can't be written.");
+    else mis_again();
+    return r;
+}
+
+typedef struct { float line[12]; int at, to, spawn; } NewLine;
+static int add_line(JMFile *f, const void *u) { const NewLine *l = (const NewLine *)u; return jnm_warp(f, l->line, l->to, l->spawn); }
+static int open_line(JMFile *f, const void *u) { const NewLine *l = (const NewLine *)u; return jnm_line_out(f, l->at, l->to, l->spawn); }
+
+static int shut_line(JMFile *f, const void *u) { return jnm_line_shut(f, ((const NewLine *)u)->at); }
+
+/* the spawn to come in at in a mission */
+static int way_in(int no)
+{
+    size_t n = 0;
+    uint8_t *b = mis_bytes(no, "bin", &n);
+    const int k = b ? jnm_way_in(b, n) : 0;
+    free(b);
+    return k;
+}
+
+/* somewhere for a new way out to lead at first: a stage made here, or any other in this chapter */
+static int first_place(void)
+{
+    const int ch = G.misno[G.mis_sel] / 100, here = stage_at(G.misno[G.mis_sel]);
+    int i, k, any = 0;
+    for (i = 0; i < G.things.nstage; i++) {
+        const int no = G.things.stage[2 * i], st = G.things.stage[2 * i + 1];
+        if (no / 100 != ch || st == here || st == 0 || no % 100 >= 90) continue;
+        for (k = 0; k < JNM_STAGES; k++) if (jnm_stages[k] == st) return no;
+        if (!any) any = no;
+    }
+    return any;
+}
+
+static int line_ready(char *msg, size_t msgn)
+{
+    if (G.misno[G.mis_sel] >= 1000) snprintf(msg, msgn, "Only the story's missions lead to one another.");
+    else if (!first_place()) snprintf(msg, msgn, "There's no mission on another stage in chapter %d.", G.misno[G.mis_sel] / 100);
+    else return 1;
+    return 0;
+}
+
+/* an upright line, 200 wide and high, where the view looks, crossed going away from it */
+static void line_new(char *msg, size_t msgn)
+{
+    NewLine l;
+    float at[3], h;
+    const float sx = cosf(G.yaw) * 100, sz = -sinf(G.yaw) * 100;
+    int i;
+    if (!line_ready(msg, msgn)) return;
+    if (can_place((float)G.tw / 2, (float)G.th / 2, 0, at) || s_on_wall || hypotf(at[0] - G.pos[0], at[2] - G.pos[2]) > 1500) {      /* nothing near: some way ahead */
+        at[0] = G.pos[0] + sinf(G.yaw) * 300; at[2] = G.pos[2] + cosf(G.yaw) * 300; at[1] = G.pos[1];
+        if (!can_height(at, &h)) at[1] -= h;
+    }
+    memset(&l, 0, sizeof l);
+    for (i = 0; i < 4; i++) {
+        const float s = i == 1 || i == 2 ? -1.0f : 1.0f;
+        l.line[3 * i] = at[0] + s * sx; l.line[3 * i + 1] = at[1] + (i > 1 ? 0 : 200.0f); l.line[3 * i + 2] = at[2] + s * sz;
+    }
+    l.to = first_place();
+    l.spawn = way_in(l.to);
+    if (mis_add(add_line, &l, msg, msgn)) return;
+    G.showexit = 1;
+    for (i = G.things.mis[G.mis_sel].now->n - 1; i >= 0 && G.things.mis[G.mis_sel].now->t[i].kind != JT_EXIT; i--) ;
+    thing_pick(i, -1);
+    snprintf(msg, msgn, "A way out is added, and saved, in mission %04d. Move it with G, and choose where it leads.", G.misno[G.mis_sel]);
+}
+
+/* the picked line, which does something else, made a way out */
+static void line_opened(char *msg, size_t msgn)
+{
+    NewLine l;
+    const int sel = G.tsel;
+    if (!thing_here() || !line_ready(msg, msgn)) return;
+    memset(&l, 0, sizeof l);
+    l.at = thing_here()->id; l.to = first_place(); l.spawn = way_in(l.to);
+    if (mis_add(open_line, &l, msg, msgn)) return;
+    thing_pick(sel, -1);
+    snprintf(msg, msgn, "It's a way out now, and saved, in mission %04d. Choose where it leads.", G.misno[G.mis_sel]);
+}
+
+/* the picked way out, shut: the line stays, and does nothing */
+static void line_shut(char *msg, size_t msgn)
+{
+    NewLine l;
+    const int sel = G.tsel;
+    if (!thing_here()) return;
+    memset(&l, 0, sizeof l);
+    l.at = thing_here()->id;
+    if (mis_add(shut_line, &l, msg, msgn)) return;
+    thing_pick(sel, -1);
+    snprintf(msg, msgn, "It leads nowhere now, and it's saved, in mission %04d.", G.misno[G.mis_sel]);
+}
+
+/* a mission of this chapter for a stage that has only others': a copy of one of theirs. Its number, 0 not made */
+static int mission_for(int stage, char *msg, size_t msgn)
+{
+    static const char *const ext[2] = { "dat", "bin" };
+    const int ch = G.misno[G.mis_sel] / 100;
+    int from = 0, no, i, bad = 0;
+    char rel[64];
+    for (i = 0; i < G.things.nstage; i++) if (G.things.stage[2 * i + 1] == stage && G.things.stage[2 * i] < 1000) from = G.things.stage[2 * i];
+    for (no = 100 * ch + 89; no > 100 * ch && stage_at(no) >= 0; no--) ;
+    if (!from || no == 100 * ch) { snprintf(msg, msgn, "Chapter %d has no mission number left.", ch); return 0; }
+    for (i = 0; i < 2; i++) {
+        size_t n = 0;
+        uint8_t *b = mis_bytes(from, ext[i], &n);
+        snprintf(rel, sizeof rel, "Mission/mssn%04d.%s", no, ext[i]);
+        bad |= !b || s_saver(rel, b, n, s_saver_u);
+        free(b);
+    }
+    if (bad) { snprintf(msg, msgn, "Mission %04d couldn't be made.", no); return 0; }
+    jthing_stage(&G.things, no, stage);
+    return no;
+}
+
+static void exit_to(int e, int to, int spawn, int first, char *msg, size_t msgn)
+{
+    if (first && exits_snap()) return;
+    jexit_set(&G.exits, G.mis_sel, e, to, spawn, stage_at(to) != stage_at(G.misno[G.mis_sel]));
+    snprintf(msg, msgn, "It leads to mission %04d, spawn %d, now. Save to keep it.", to, spawn);
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
 }
 
 /* the stage's files and its missions': what changed */
@@ -4788,6 +4990,11 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (!strncmp(tok, "tpoint", 6)) { thing_point_new(msg, msgn); if (G.tgrab) { G.tgrab = 2; thing_drop(msg, msgn); } }
         else if (!strncmp(tok, "tdel", 4)) thing_del(msg, msgn);
         else if (!strncmp(tok, "tall", 4)) things_to_all(msg, msgn);
+        else if (!strncmp(tok, "xnew", 4)) line_new(msg, msgn);     /* m59 */
+        else if (!strncmp(tok, "xopen", 5)) line_opened(msg, msgn);
+        else if (!strncmp(tok, "xshut", 5)) line_shut(msg, msgn);
+        else if (sscanf(tok, "xmis %d", &j) == 1) { if (G.mis_sel >= 0) mission_for(j, msg, msgn); }
+        else if (sscanf(tok, "xto %d %d", &j, &k) == 2) { const int ex = thing_here() ? jexit_of(&G.exits, G.mis_sel, thing_here()->id, 0) : -1; if (ex >= 0) exit_to(ex, j, k, 1, msg, msgn); }
         else if (!strncmp(tok, "zsel", 4) && G.mis_sel < 0) ;
         else if (sscanf(tok, "zsel %d %d", &j, &k) == 2) {      /* m58: the k-th of a kind */
             const JZMis *zm = &G.zones.mis[G.mis_sel];
@@ -5141,6 +5348,85 @@ static float thing_field(struct nk_context *ctx, const char *label, float lo, fl
     return now == was || G.tgrab ? v : now;
 }
 
+/* m59: where the picked trigger line leads */
+static void exits_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
+{
+    static char lb[128][72];
+    const char *items[128];
+    int nos[128], n = 0, i, j, k, e, at, to;
+    const struct nk_color dim = nk_rgb(150, 150, 160);
+    const int mine = G.misno[G.mis_sel], ch = mine / 100;
+    if (mine >= 1000) return;                   /* a test run has nowhere to go */
+    if (jexit_of(&G.exits, G.mis_sel, thing_here()->id, 0) < 0) {
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (nk_button_label(ctx, "Make it a way out")) line_opened(msg, msgn);
+        return;
+    }
+    for (i = 0; i < G.things.nstage && n < 110; i++) {      /* this chapter's missions, then the made stages without one */
+        const int no = G.things.stage[2 * i], st = G.things.stage[2 * i + 1];
+        char nm[8];
+        const char *t;
+        if (no / 100 != ch) continue;
+        snprintf(nm, sizeof nm, "Stg%02d", st);
+        if (!(t = jp_stage_title(nm, 0))) t = jp_stage_title(nm, 1);
+        snprintf(lb[n], sizeof lb[0], "%04d  %s  %s", no, nm, t ? t : "");
+        items[n] = lb[n];
+        nos[n++] = no;
+    }
+    for (i = 0; i < JNM_STAGES && n < 128; i++) {
+        int has = 0, any = 0;
+        for (j = 0; j < G.things.nstage; j++) if (G.things.stage[2 * j + 1] == jnm_stages[i]) { any = 1; has |= G.things.stage[2 * j] / 100 == ch; }
+        if (!any || has) continue;
+        snprintf(lb[n], sizeof lb[0], "Stg%02d, with a new mission for chapter %d", jnm_stages[i], ch);
+        items[n] = lb[n];
+        nos[n++] = -jnm_stages[i];
+    }
+    for (k = 0; (e = jexit_of(&G.exits, G.mis_sel, thing_here()->id, k)) >= 0; k++) {
+        const JXExit *x = &G.exits.mis[G.mis_sel].e[e];
+        const int full = 100 * ch + x->to % 100, who = 8000000 + 4 * e;
+        int sp = x->spawn, kind;
+        float p[3];
+        size_t sz = 0;
+        uint8_t *b;
+        nk_layout_row_dynamic(ctx, row - 8, 1);
+        nk_label_colored(ctx, k ? "Or, by the script, leads to:" : "Leads to:", NK_TEXT_LEFT, dim);
+        for (at = 0; at < n && nos[at] != full; at++) ;
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (at == n && n < 128) { snprintf(lb[n], sizeof lb[0], "%04d, which there isn't", full); items[n] = lb[n]; nos[n++] = full; }
+        to = nk_combo(ctx, items, n, at < n ? at : 0, (int)row - 6, nk_vec2(460, 380));
+        if (at < n && to != at && !G.tgrab) {
+            const int no = nos[to] < 0 ? mission_for(-nos[to], msg, msgn) : nos[to];
+            if (no) exit_to(e, no, way_in(no), 1, msg, msgn);
+            return;                                 /* the rest as it is now, next time */
+        }
+        nk_layout_row_dynamic(ctx, row - 6, 1);
+        nk_property_int(ctx, "#At spawn:", -1, &sp, 60, 1, 0.1f);
+        if (sp != x->spawn && !G.tgrab) {
+            if (G.spawns_no != full) {
+                b = mis_bytes(full, "bin", &sz);
+                for (j = 0; b && jnm_spawn(b, sz, j, p) >= 0; ) j++;
+                G.spawns_no = full; G.spawns_n = b ? j : 0;
+                free(b);
+            }
+            if (sp >= G.spawns_n) sp = G.spawns_n - 1;
+            if (sp != x->spawn) exit_to(e, x->to, sp, run_first(who), msg, msgn);
+        }
+        if (G.spawns_at != full * 100 + x->spawn) {         /* what's there: read once */
+            b = mis_bytes(full, "bin", &sz);
+            kind = b ? jnm_spawn(b, sz, x->spawn, p) : -1;
+            snprintf(G.spawns_is, sizeof G.spawns_is, "%s", x->spawn < 0 ? "Where you are: the same stage only" : kind == 2 ? "You skate in there" : kind == 0 ? "You stand there"
+                     : kind == 1 ? "Only for skating to: not one to start at" : "It has no such spawn");
+            G.spawns_at = full * 100 + x->spawn;
+            free(b);
+        }
+        nk_layout_row_dynamic(ctx, row - 10, 1);
+        nk_label_colored(ctx, G.spawns_is, NK_TEXT_LEFT, dim);
+        if (jexit_lines(&G.exits, G.mis_sel, e) > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%d trigger lines lead there by this", jexit_lines(&G.exits, G.mis_sel, e));
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (nk_button_label(ctx, "Close this way out")) line_shut(msg, msgn);
+}
+
 static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
 {
     static const char *const all_of[JT_KINDS] = { "These lines", "These areas", "These cars", "This crowd" };
@@ -5154,7 +5440,10 @@ static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msg
     nk_layout_row_dynamic(ctx, row - 6, 1);
     if (kind == JT_EXIT) {
         nk_label(ctx, "Trigger line", NK_TEXT_LEFT);
-        for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
+        for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) if (strncmp(s, "Leaves", 6)) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
+        exits_panel(ctx, row, msg, msgn);          /* m59 */
+        if (!(t = thing_here())) return;            /* the mission read again */
+        nk_layout_row_dynamic(ctx, row - 6, 1);
     } else if (kind == JT_FALL) nk_label(ctx, "Fall-out area", NK_TEXT_LEFT);
     else if (kind == JT_CAR) nk_label(ctx, "Parked car", NK_TEXT_LEFT);
     else if (n == 1) nk_label(ctx, "Somebody standing", NK_TEXT_LEFT);
@@ -5803,6 +6092,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (nk_button_label(ctx, "Yellow")) can_new(JC_YELLOW, msg, msgn);
                 if (nk_button_label(ctx, "Blue")) can_new(JC_BLUE, msg, msgn);
                 if (nk_button_label(ctx, "Red")) can_new(JC_RED2, msg, msgn);
+            }
+            if (G.showmis && G.showexit && G.mis_sel >= 0 && G.mis_sel < G.exits.nmis && G.misno[G.mis_sel] < 1000) {       /* m59 */
+                nk_layout_row_dynamic(ctx, row - 4, 1);
+                if (nk_button_label(ctx, "Add a way out")) line_new(msg, msgn);
             }
             if (G.showmis && G.mis_sel >= 0 && G.mis_sel < G.things.nmis && (G.showparked || G.showped)) {  /* m57 */
                 nk_layout_row_dynamic(ctx, row - 4, G.showparked + G.showped);

@@ -180,7 +180,7 @@ int jg_mission_add(JGraf *g, const char *file, int no, const uint8_t *b, size_t 
     if (!nm) { mission_free(&m); return -1; }
     g->mis = nm;
     for (q = k = 0; k < m.nent; k++) q += m.ent[k].tag >= 0;
-    if (m.set < 0 && q) {
+    if (m.set < 0 && (q || (!m.nent && (m.spawned & ~m.locked)))) {        /* m59: or for its first */
         int *ns = (int *)realloc(g->set, sizeof(int) * (size_t)(g->nset + 1));
         if (!ns) { mission_free(&m); return -1; }
         g->set = ns;
@@ -449,6 +449,25 @@ int jg_add_all(JGraf *g, int mi, int tag)
     return n;
 }
 
+/* m59: the first, where there's none to go by: its paint a triangle of no size, with the head all of the game's have */
+static int unpainted(JGraf *g)
+{
+    enum { HEAD = 0xB4, SIZE = HEAD + 3 * 32 + 3 * 2 };
+    JTag *nt = (JTag *)realloc(g->tag, sizeof *nt * (size_t)(g->ntag + 1)), t;
+    if (!nt) return -1;
+    g->tag = nt;
+    memset(&t, 0, sizeof t);
+    t.model = (uint8_t *)calloc(1, SIZE);
+    t.paint = (float *)calloc(9, sizeof(float));
+    if (!t.model || !t.paint) { free(t.model); free(t.paint); return -1; }
+    w32(t.model, 0x94); w32(t.model + 4, 0x80); w32(t.model + 0x80, 0xFFFFFFFFu);
+    w32(t.model + 0x94, HEAD); w32(t.model + 0x98, 3); w32(t.model + 0x9C, 0x1206); w32(t.model + 0xA0, 32);
+    w32(t.model + 0xA4, HEAD + 3 * 32); w32(t.model + 0xA8, 3);
+    t.nmodel = SIZE; t.nv = 3;
+    nt[g->ntag] = t;
+    return g->ntag++;
+}
+
 int jg_new(JGraf *g, int mi, int type, int *list)
 {
     static const int marks[5] = { 1, 1, 3, 6, 10 };
@@ -481,13 +500,13 @@ int jg_new(JGraf *g, int mi, int type, int *list)
             if (like < 0 && a->type < 5 && a->nv) like = o->ent[k].tag;
         }
     }
-    if (like < 0) return -3;
-    if (!id) {
+    if (like < 0 && m->nent) return -3;
+    if (!id || like < 0) {                      /* m59: the first of all: kept in the save too */
         for (id = 3; id < TAGS && used[id]; id++) ;
         if (id == TAGS) return -2;
     }
     /* it, upright at 0, 0, 0, with another's paint till its own is cut */
-    if ((k = jg_copy(g, like)) < 0) return -4;
+    if ((k = like < 0 ? unpainted(g) : jg_copy(g, like)) < 0) return -4;
     memset(&t, 0, sizeof t);
     t.id = id; t.type = type; t.marks = marks[type]; t.dat = dat; t.set = m->set;
     t.has = 1;

@@ -58,10 +58,11 @@
 #include "jadx.h"
 #include "jcont.h"
 #include "jpaths.h"    /* m43: the missions' names */
+#include "newstage.h"  /* m59: the New stage window */
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m58"
+#define TOOL_VERSION "m59"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -374,8 +375,7 @@ static void edit_path(char *out, const char *rel, int n)  /* where a texture is 
 
 /* m43: the missions: their numbers and stages (Media/Mission/mssnNNNN.bin, whose first four bytes are the stage's
  * number: 1, 0, 2, 0 for Stg21) */
-typedef struct { int no; char stage[8]; } MisEnt;
-static MisEnt s_mis[1000];
+static NSMission s_mis[1000];
 static int s_nmis;
 static void mission_cb(const char *nm, bool isdir, void *u)
 {
@@ -394,7 +394,7 @@ static void mission_cb(const char *nm, bool isdir, void *u)
 }
 static int cmp_mission(const void *a, const void *b)     /* by group, then number */
 {
-    const int x = ((const MisEnt *)a)->no, y = ((const MisEnt *)b)->no, gx = jp_mission_group(x), gy = jp_mission_group(y);
+    const int x = ((const NSMission *)a)->no, y = ((const NSMission *)b)->no, gx = jp_mission_group(x), gy = jp_mission_group(y);
     return gx != gy ? gx - gy : x - y;
 }
 static void mission_list(void)
@@ -955,7 +955,11 @@ static int store_rel(const char *rel, const uint8_t *buf, size_t size)
     backup_path(bak, rel);
     snprintf(dir, sizeof dir, "%s", bak);
     if ((s = strrchr(dir, SEP[0]))) { *s = 0; make_dirs(dir); }
-    if (!is_file(bak) && !copy_file(out, bak)) return -1;
+    if (is_file(out)) { if (!is_file(bak) && !copy_file(out, bak)) return -1; }
+    else {                                  /* m59: a new file: nothing to keep */
+        snprintf(dir, sizeof dir, "%s", out);
+        if ((s = strrchr(dir, SEP[0]))) { *s = 0; make_dirs(dir); }
+    }
     if (!write_file(out, buf, size)) return -1;
     cache_path(cp, rel);
     if (is_file(cp)) write_cache(cp, buf, size);
@@ -1943,8 +1947,7 @@ static char *s_dropped;                  /* a file dropped on the window */
 /* m26: the stage viewer. The stages in Media/Stage and Media/Stage/Custom
  * (a StgNN_YY.dat at least), listed at the top of the Stages tab */
 static int s_stage_view;
-typedef struct { char name[8]; int custom; } StageEnt;
-static StageEnt s_stages[200];
+static NSStage s_stages[200];
 static int s_list_custom;
 static void stage_list_cb(const char *nm, bool isdir, void *u)
 {
@@ -1960,7 +1963,7 @@ static void stage_list_cb(const char *nm, bool isdir, void *u)
 }
 static int cmp_stage(const void *a, const void *b)
 {
-    const StageEnt *x = (const StageEnt *)a, *y = (const StageEnt *)b;
+    const NSStage *x = (const NSStage *)a, *y = (const NSStage *)b;
     if (x->custom != y->custom) return x->custom - y->custom;
     return strcmp(x->name, y->name);
 }
@@ -2130,6 +2133,36 @@ static void stage_put_back(void)
              name, n, n == 1 ? "" : "s", bad ? " (some couldn't be)" : "");
 }
 
+/* m59: the New stage window's, and a made stage deleted */
+static void forget_rel(const char *rel)
+{
+    char p[LPATH];
+    backup_path(p, rel);
+    if (is_file(p)) remove_file(p);
+    cache_path(p, rel);
+    if (is_file(p)) remove_file(p);
+}
+static NSGame ns_game(void)
+{
+    const NSGame g = { s_stages, s_nstages < 0 ? 0 : s_nstages, s_mis, s_nmis, game_path, store_rel, forget_rel };
+    return g;
+}
+static int s_delete_stage;                /* asked for: 1 once, 2 sure */
+
+static void stage_deleted(void)
+{
+    char name[16];
+    NSGame g;
+    snprintf(name, sizeof name, "%s", s3d_stage()->name);
+    mission_list();                         /* those made while it was open too */
+    g = ns_game();
+    if (ns_delete(&g, name, s_stage_custom, s_msg, sizeof s_msg)) return;
+    s3d_close();
+    s_stage_view = 0;
+    stage_list();
+    mission_list();
+}
+
 static void stage_files_ui(struct nk_context *ctx, float row)
 {
     const JStage *st = s3d_stage();
@@ -2137,6 +2170,7 @@ static void stage_files_ui(struct nk_context *ctx, float row)
     if (!st) return;
     nk_layout_row_dynamic(ctx, row - 4, 1);       /* m29t: clearer names */
     if (nk_button_label(ctx, "Put the original files back")) stage_put_back();
+    if (ns_is_made(st->name) && nk_button_label(ctx, s_delete_stage ? "Sure? Delete it" : "Delete this stage")) s_delete_stage++;     /* m59 */
     nk_layout_row_dynamic(ctx, row - 8, 1);
     nk_label_colored(ctx, "Rebuild tests", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
     nk_layout_row_dynamic(ctx, row - 6, 2);
@@ -2186,6 +2220,17 @@ static void open_mission(int no)
         char nm[96];
         snprintf(s_msg, sizeof s_msg, "Mission %04d, %s: %s, on %s.", no, jp_group_name(jp_mission_group(no)), jp_mission_label(no, name, nm, sizeof nm), name);
     }
+}
+
+/* m59: a stage just made: in the lists, and open at its mission */
+static void stage_made(int no)
+{
+    char msg[sizeof s_msg];
+    snprintf(msg, sizeof msg, "%s", s_msg);
+    stage_list();
+    mission_list();
+    open_mission(no);
+    snprintf(s_msg, sizeof s_msg, "%s", msg);
 }
 
 static void mission_rows(struct nk_context *ctx, float row)
@@ -2330,6 +2375,12 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         if (s3d_draw(ctx, ren, 0, top, (float)ww, (float)wh - top, row, s_msg, sizeof s_msg, ex, stage_files_ui)) {
             s3d_close();
             s_stage_view = 0;
+            s_delete_stage = 0;
+            mission_list();                          /* m59: one may have been made */
+        } else if (s_delete_stage > 1) {
+            s_delete_stage = 0;
+            stage_deleted();
+            return;
         }
         if (s_stage_file >= 0) {                     /* one of its files, for its textures */
             int k = s_stage_file;
@@ -2345,6 +2396,13 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
     }
     s_stage_view = 0;
 
+    if (ns_is_open()) {                              /* m59 */
+        const NSGame g = ns_game();
+        const int no = ns_draw(ctx, &g, 0, top, (float)ww, (float)wh - top, row, s_msg, sizeof s_msg);
+        if (no) stage_made(no);
+        return;
+    }
+
     /* the files: the tab's, in collapsible sections */
     thumbs_new_frame();                              /* m22 */
     if (nk_begin_titled(ctx, "Files", s_tab == CAT_MISSION ? "Missions: search by name, number or stage" : "Files", nk_rect(0, top, s_tab == CAT_MISSION ? (float)ww : LW_FILES, (float)wh - top), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
@@ -2355,6 +2413,8 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, s_filter, sizeof s_filter, nk_filter_default);
         if (s_tab == CAT_STAGE && s_game[0]) {        /* m26: whole stages, in 3D */
             if (s_nstages < 0 && !busy) stage_list();
+            nk_layout_row_dynamic(ctx, row, 1);
+            if (nk_button_label(ctx, "New stage...") && !busy) ns_open();        /* m59 */
             for (i = 0; i < s_nstages; i++) {          /* one entry a stage, as the graffiti */
                 char lb[128];
                 const char *tt = jp_stage_title(s_stages[i].name, s_stages[i].custom);
@@ -2364,7 +2424,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
                     nk_label_colored(ctx, "In Stage/Custom:", NK_TEXT_LEFT, nk_rgb(150, 150, 160));
                 }
                 if (tt) snprintf(lb, sizeof lb, "%s  %s", s_stages[i].name, tt);
-                else snprintf(lb, sizeof lb, "%s", s_stages[i].name);
+                else snprintf(lb, sizeof lb, "%s%s", s_stages[i].name, ns_is_made(s_stages[i].name) ? "  (made here)" : "");     /* m59 */
                 nk_layout_row_dynamic(ctx, row - 6, 1);
                 if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel) && !busy) open_stage(s_stages[i].name, s_stages[i].custom);
             }
@@ -2800,6 +2860,17 @@ int main(int argc, char **argv)
         if (shot && getenv("MT_MISSION") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {   /* (tests) m43 */
             static int tried;
             if (!tried) { tried = 1; open_mission(atoi(getenv("MT_MISSION"))); printf("%s\n", s_msg); if (!s_stage_view) break; }
+        }
+        if (getenv("MT_NEW") && s_nstages > 0 && !SDL_AtomicGet(&s_scan_busy)) {      /* m59 (tests): "MISSION STAGE BLANK", "open", or a stage to delete */
+            static int tried;
+            int f9, t9, b9;
+            const NSGame g = ns_game();
+            if (!tried++) {
+                if (sscanf(getenv("MT_NEW"), "%d %d %d", &f9, &t9, &b9) == 3) { f9 = ns_make(&g, f9, t9, b9, s_msg, sizeof s_msg); if (f9) stage_made(f9); }
+                else if (!strcmp(getenv("MT_NEW"), "open")) { s_tab = CAT_STAGE; ns_open(); }
+                else ns_delete(&g, getenv("MT_NEW"), !strncmp(getenv("MT_NEW"), "Stg4", 4), s_msg, sizeof s_msg);
+                printf("%s\n", s_msg);
+            }
         }
         if (shot && getenv("MT_STAGE") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done) && s_nfiles) {
             static int tried;                          /* m26 (tests): a stage in the viewer, MT_CAM "x,y,z,yaw,pitch", MT_LAYERS "vpcr" */

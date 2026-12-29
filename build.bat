@@ -32,7 +32,7 @@ set "ZIG_GLOBAL_CACHE_DIR=%~dp0deps\zig-cache"
 "%ZIG%" rc -- art\jsrf_blackbook.rc deps\icon.res || goto fail
 "%ZIG%" cc -target x86_64-windows-gnu -O2 -std=gnu11 ^
   -Ithird_party\nuklear -Ithird_party\stb -I"%SDL%\include\SDL2" ^
-  src\main.c src\jtex.c src\paint.c src\model.c src\view3d.c src\stage3d.c src\jstage.c src\jsbuild.c src\jpaths.c src\jgraf.c src\jgplace.c src\jgcut.c src\jgmarks.c src\jmfile.c src\jcans.c src\jsouls.c src\jspawns.c src\jthings.c src\jzones.c src\jsnd.c src\jadx.c src\jcont.c src\util.c deps\icon.res "%SDL%\lib\libSDL2.a" ^
+  src\main.c src\jtex.c src\paint.c src\model.c src\view3d.c src\stage3d.c src\jstage.c src\jsbuild.c src\jpaths.c src\jgraf.c src\jgplace.c src\jgcut.c src\jgmarks.c src\jmfile.c src\jcans.c src\jsouls.c src\jspawns.c src\jthings.c src\jzones.c src\jexits.c src\jnewmis.c src\jblank.c src\newstage.c src\jsnd.c src\jadx.c src\jcont.c src\util.c deps\icon.res "%SDL%\lib\libSDL2.a" ^
   -lsetupapi -lwinmm -limm32 -lversion -lole32 -luuid -loleaut32 -lgdi32 -luser32 -lshell32 -ladvapi32 ^
   -Wl,--subsystem,windows -o jsrf_blackbook.exe
 if errorlevel 1 goto fail

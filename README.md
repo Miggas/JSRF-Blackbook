@@ -13,7 +13,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
+- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails. Make a new stage, blank or a copy, and ways into it.
 - **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
@@ -73,6 +73,19 @@ Some plain railings in the game are marked as half-pipe edges too; without a hal
 
 **Save** (Ctrl+S) writes the stage, **Undo** is Ctrl+Z. **Export as .obj** writes its models, collision and rails to `stage_exports`.
 
+## New stages
+
+**New stage...**, at the top of the **Stages** list, makes one:
+
+- **Blank stage:** a floor with a box, a low box, a wall, a ramp and a quarter pipe on it, to copy, move and delete. Its sky, light and music are those of the stage and mission you pick. It has a mission with nothing in it: one line that leads back to that mission, and you're put back when you fall off.
+- **Copy one there is:** the whole stage, and one of its missions with all that's in it.
+
+**Its number** is one of those the game can load and has no stage for. The game picks a stage by its mission, so the new stage gets a mission too, in the same chapter as the one you picked. To get there, open a mission of that chapter, **Add a way out**, and choose the new stage's mission in **Leads to**. A way out never changes the chapter: choose the new stage from a mission of another chapter, and it gets a mission for that one too.
+
+A new stage has no map on the pause screen, which may show another place's name, and what's sprayed on two new stages can be mixed up in a saved game: the game keeps no place for them. Souls can't be added.
+
+**Delete this stage**, under **Files** in the stage's panel, removes it and its missions. The missions that lead there have to lead elsewhere, or be closed, first.
+
 ## Missions
 
 What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
@@ -116,7 +129,8 @@ They're changed in the mission shown; **The same in all missions** does it for t
 
 **Trigger lines** (yellow), **Fall-out warps** (purple), **Parked cars** (blue) and **The crowd** (pink) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
 
-- **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be added or removed: the game goes by their numbers.
+- **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be removed: the game goes by their numbers.
+- **Ways out** are trigger lines that lead to another mission. **Leads to** chooses which, of the same chapter, and **At spawn** where you come in. **Add a way out** puts a new one where you're looking, **Make it a way out** turns another line into one (what it did before is gone), and **Close this way out** makes it lead nowhere. These three save at once; Undo doesn't take them back.
 - **Fall-out areas** put you back at their purple post. Their corners can be moved, areas removed (Del), and more added (Ctrl+D) that go to the same post. One under a floor is picked by its line to the post.
 - **Parked cars**: **Add a car** when nothing is picked, or Ctrl+D for more like one. **Model** changes which car it is. One put on a slope lies along it.
 - **The crowd**: **Add somebody**, or Ctrl+D. **Who** and **Doing** are the game's own numbers (0 to 5 walk, 6 to 25 mostly stand). Click a point of a picked path to move it, cut it, or add another after it.

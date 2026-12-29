@@ -128,6 +128,7 @@ static int read_list(JTMis *m, int kind, int l, const uint8_t *b, size_t n)
     if (kind == JT_WALKER && li->n0) {          /* the last ends the list */
         if (b[li->off + WALKER * (li->n0 - 1)] != 0xFF) return -1;
         li->n0--;
+        li->end = 1;
         for (i = 0; i < li->n0; i++) if (b[li->off + WALKER * i] == 0xFF) return -1;
     }
     if (set_room(s, li->n0, 0)) return -1;
@@ -222,10 +223,14 @@ int jthing_mission_add(JThings *c, int no, int group, const uint8_t *b, size_t n
     c->mis = nm;
     memset(&m, 0, sizeof m);
     m.no = no; m.group = group;
+    m.cars = -1;
     m.path = (uint32_t *)malloc(sizeof(uint32_t) * (n / WALKER + 1));
     if (!m.path || !(m.now = set_new())) { free(m.path); return -1; }
     if (n >= 0x220) {
+        const uint32_t fo = jmf_u32(b + 52), fc = jmf_u32(b + 56);
+        uint32_t i;
         for (k = 0; k < JT_KINDS; k++) read_kind(&m, k, b, n);
+        for (i = 0; fo && fits(n, fo, fc, 32) && i < fc && m.cars < 0; i++) if (jmf_u32(b + fo + 32 * i) == 7) m.cars = (int)jmf_u32(b + fo + 32 * i + 4) - 1;     /* what it loads: 7 a CarObj */
         script(&m, b, n);
     }
     m.was = m.now;
@@ -443,16 +448,20 @@ int jthing_make(JThings *c, int mi, int kind, const float p[3])
     JTMis *m = &c->mis[mi];
     JTSet *s;
     JThing t;
-    int l, i, best = -1, bn = 0, like = -1;
+    int l, i, best = -1, bn = -1, like = -1;
     for (l = 0; l < m->nlist[kind] && l < 32; l++)      /* the longest it puts out */
-        if ((m->out[kind] >> l & 1) && m->list[kind][l].n0 > bn) { best = l; bn = m->list[kind][l].n0; }
+        if ((m->out[kind] >> l & 1) && m->list[kind][l].n0 > bn && (kind != JT_WALKER || m->list[kind][l].end)) { best = l; bn = m->list[kind][l].n0; }
     if (best < 0 || !(s = own(m))) return -1;
     memset(&t, 0, sizeof t);
     t.kind = kind; t.list = best; t.n = 1; t.id = JT_NEW + c->next++;
     if (kind == JT_CAR) {
         for (i = 0; i < m->was->n && like < 0; i++) if (m->was->t[i].kind == kind && m->was->t[i].list == best) like = i;
-        if (like < 0) return -1;
-        memcpy(t.rec, m->was->t[like].rec, CAR);        /* its cars' file and size */
+        if (like < 0 && m->cars < 0) return -1;
+        if (like >= 0) memcpy(t.rec, m->was->t[like].rec, CAR);        /* its cars' file and size */
+        else {                                          /* m59: none there: as all the game's are */
+            for (i = 24; i < 36; i += 4) jmf_w32(t.rec + i, 0x3F800000);
+            jmf_w32(t.rec + 36, (uint32_t)m->cars << 10); jmf_w32(t.rec + 40, 10);
+        }
         jmf_w32(t.rec + 12, 0); jmf_w32(t.rec + 16, 0); jmf_w32(t.rec + 20, 0);
     } else { t.rec[0] = 0; t.rec[1] = 6; }              /* somebody standing */
     return set_add(s, &t, p) ? -1 : s->n - 1;
@@ -623,11 +632,11 @@ int jthing_write(JThings *c, int mi, const uint8_t *was, size_t n, JMFile *f)
         for (l = 0; l < m->nlist[k]; l++) {
             JTList *li = &m->list[k][l];
             const uint32_t e = m->table[k] + (k == JT_FALL ? FALL * (uint32_t)l + 4 : 8 * (uint32_t)l);
-            if (k != JT_EXIT && (!fits(n, e, 1, 8) || jmf_u32(was + e) != li->at || (int)jmf_u32(was + e + 4) != li->now + (k == JT_WALKER && (li->now || li->n0)))) return -1;
+            if (k != JT_EXIT && (!fits(n, e, 1, 8) || jmf_u32(was + e) != li->at || (int)jmf_u32(was + e + 4) != li->now + li->end)) return -1;
             if (write_list(m, k, l, f)) return -1;
             if (k == JT_EXIT) continue;
             jmf_w32(f->b + e, li->next);
-            jmf_w32(f->b + e + 4, (uint32_t)(li->nnext + (k == JT_WALKER && (li->nnext || li->n0))));
+            jmf_w32(f->b + e + 4, (uint32_t)(li->nnext + li->end));
         }
     }
     return 0;
