@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns and the exits, in the whole story or in one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -114,14 +114,24 @@ A soul is moved in the mission shown; **Put it here in all missions** does it fo
 
 They're changed in the mission shown; **The same in all missions** does it for the others that have the same one. They can't be added or removed: the game goes by their numbers. A graffiti stop that is moved doesn't take along the spawn you come back at.
 
-**Exits** (red), **Fall-out warps** (purple), **Parked cars** (blue) and **The crowd** (pink) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
+**Trigger lines** (yellow), **Fall-out warps** (purple), **Parked cars** (blue) and **The crowd** (pink) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
 
-- **Exits** are lines that do something when crossed the way their arrow points: the panel says if one leaves the stage, and to where, or turns you back. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be added or removed: the game goes by their numbers.
+- **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be added or removed: the game goes by their numbers.
 - **Fall-out areas** put you back at their purple post. Their corners can be moved, areas removed (Del), and more added (Ctrl+D) that go to the same post. One under a floor is picked by its line to the post.
 - **Parked cars**: **Add a car** when nothing is picked, or Ctrl+D for more like one. **Model** changes which car it is. One put on a slope lies along it.
 - **The crowd**: **Add somebody**, or Ctrl+D. **Who** and **Doing** are the game's own numbers (0 to 5 walk, 6 to 25 mostly stand). Click a point of a picked path to move it, cut it, or add another after it.
 
 What's shown of cars and people is where they are, not their models. **... in all missions** gives all of that kind to the missions that had the same.
+
+**Exit names** (green) and **Cameras** (grey) are boxes that work while you're inside them. Click one by its edges, its sides from outside, or its camera. G moves it, Page Up, Page Down, [ and ] too, and its length, width and height can be typed.
+
+- **Exit names** show the big sign with the name of a place, and an arrow that turns to a point, usually at the way out. The list has the game's signs; the last is the one without an arrow, for a way that's closed. C, or a click on the point, moves where the arrow turns to.
+- **Cameras** show you from a place of their own. One **stands there**, **slides along** a line across from you, **keeps as far from you** wherever you go, or **glides there** in some seconds.
+- **A camera's direction**: it always looks at you, so **Faces** swings it round the box to look that way, and **Away** and **Up** are from you, were you in the middle. C, or a click on the camera, puts it on the mouse; **Put it where I'm looking from** takes the view's place, and **Look from it** shows what it sees.
+- The camera or the point goes along with its box unless you untick it.
+- While you're in one camera's box, another's over it does nothing until you've left both.
+
+They're changed in the mission shown; **The same in all missions** does it for the others with the same one. They can't be added or removed: the game goes by their numbers.
 
 ## Sounds and music
 

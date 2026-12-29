@@ -24,11 +24,13 @@
 #include "jsouls.h"
 #include "jspawns.h"
 #include "jthings.h"
+#include "jzones.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
 enum { ID_NONE = 0, ID_STAGE = 1, ID_SEE = 2, ID_PROP = 3, ID_COLL = 4, ID_SHADOW = 5, ID_GRAF = 6 };
 #define ID_KEEP 0xFFFFFFFFu                     /* m46: drawn, but under the mouse is still what it lies on */
+#define ID_LIGHT 0xFFFFFFFEu                    /* m58: the same, and more seen through: areas are big, and many over one another */
 #define ID_OF(l, i) ((uint32_t)(l) << 28 | ((uint32_t)(i) & 0x0FFFFFFFu))
 
 typedef struct { int n; int w[14], h[14]; uint8_t *px[14]; } Mip;
@@ -89,6 +91,7 @@ static struct {
         void *souls;                           /* m54: the graffiti souls: the same */
         void *spots;                           /* m56: the spawns: the same */
         void *things;                          /* m57: the exits, areas, cars and crowd: the same */
+        void *zones;                           /* m58: the exit names and cameras: the same */
     } undo[64];
     int psel;                              /* m29: a piece picked (-1 none), the first of ... */
     int *pset, npset, cpset;               /* ... the pieces picked together */
@@ -118,6 +121,9 @@ static struct {
     int mopen, mistab;                     /* the Mission section open; opened from the Missions tab */
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
+    JZones zones;                          /* m58: their exit names and cameras */
+    int zsel, zgrab, zend, zlevel;         /* the one picked (-1); it follows the mouse (2 once moved): its camera or its arrow's point (zend), not the box; it goes level */
+    int zalone; float zup;                 /* a box moves without them; its height over the ground */
     JThings things;                        /* m57: their exits, fall-out areas, parked cars and crowd */
     int tsel, tpt, tgrab;                  /* the one picked (-1), a point of it (-1 all); it follows the mouse (2 once moved) */
     int tlevel; float tup;                 /* it goes level, there being no ground under it; its height over the ground */
@@ -132,7 +138,7 @@ static struct {
     int cnew;                              /* cans being added, of a type (-1 none) ... */
     float cghost[3]; int cok;              /* ... where the next goes; there's a place under the mouse */
     float cfrom, cup;                      /* m52: over the ground: the one being moved, those being added */
-    int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked;
+    int showmarks, showped, showwarp, showexit, showpick, showsoul, showparked, showname, showcam;
     char sname[16];                        /* the stage's name (Stg11) */
     int help;                              /* m29t: the shortcuts window open */
     int *fgcell, *fgtri, fgw, fgh;         /* the floor's triangles by 64-unit squares, for the test */
@@ -175,7 +181,7 @@ static void brush_reset(void)                   /* the triangles or their types 
 }
 static void pset_clear(void);
 static void rail_pick(int r);
-static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); jthing_state_free(u->things); }
+static void undo_free(struct Undo *u) { free(u->r); free(u->rm); free(u->pc); free(u->prm); free(u->rail); free(u->surf); free(u->graf); free(u->cans); free(u->souls); free(u->spots); jthing_state_free(u->things); free(u->zones); }
 static int obj_ok(void);
 static void pset_clean(void);
 static void obj_box(float lo[3], float hi[3]);
@@ -287,7 +293,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
         free(G.msn); G.msn = NULL; free(G.misno); G.misno = NULL; G.nmis = 0;
         free(G.fgcell); free(G.fgtri); G.fgcell = G.fgtri = NULL;
         G.cars_done = G.mis_done = 0; G.mis_sel = 0;
-        jcan_free(&G.cans); jthing_free(&G.things); G.tgrab = 0; jspot_free(&G.spots); G.qsel = G.tsel = -1; G.qgrab = 0; jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
+        jcan_free(&G.cans); jzone_free(&G.zones); G.zgrab = 0; jthing_free(&G.things); G.tgrab = 0; jspot_free(&G.spots); G.qsel = G.tsel = G.zsel = -1; G.qgrab = 0; jsoul_free(&G.souls); G.usel = -1; G.ugrab = 0; free(G.mfile); G.mfile = NULL; G.csel = G.cnew = -1; G.cgrab = 0; G.cup = CAN_UP;     /* m51 */
         jg_free(&G.graf); free(G.ghere); G.ghere = NULL; G.gsel = -1; G.ggrab = G.gnew = G.gdirty = G.mistab = G.showmis = G.mopen = 0;   /* m42 */
     }
     G.newid = (int *)malloc(sizeof(int) * (size_t)(G.s.nmodel + 1));
@@ -601,14 +607,16 @@ static int raster_band(void *u)
                     cr = (uint8_t)((s[0] * t->r) >> 8); cg = (uint8_t)((s[1] * t->g) >> 8); cb = (uint8_t)((s[2] * t->b) >> 8);
                 } else { cr = t->r; cg = t->g; cb = t->b; }
                 o = G.fb + pi * 4;
-                if (t->mode == 2) {
+                if (t->mode == 2 && t->id == ID_LIGHT) {
+                    o[0] = (uint8_t)((o[0] * 5 + cr) / 6); o[1] = (uint8_t)((o[1] * 5 + cg) / 6); o[2] = (uint8_t)((o[2] * 5 + cb) / 6);
+                } else if (t->mode == 2) {
                     o[0] = (uint8_t)((o[0] * 2 + cr * 3) / 5); o[1] = (uint8_t)((o[1] * 2 + cg * 3) / 5); o[2] = (uint8_t)((o[2] * 2 + cb * 3) / 5);
                 } else {
                     o[0] = cr; o[1] = cg; o[2] = cb;
                     G.zb[pi] = iz;
                 }
                 o[3] = 255;
-                if (t->id != ID_KEEP) G.idb[pi] = t->id;
+                if (t->id < ID_LIGHT) G.idb[pi] = t->id;
             }
         }
     }
@@ -814,7 +822,8 @@ static void mis_load(void)
                 if (nf) G.mfile = nf;
                 if (!nf || jcan_mission_add(&G.cans, gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n) || jsoul_mission_add(&G.souls, (const uint8_t *)b, n)
                     || jspot_mission_add(&G.spots, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)
-                    || jthing_mission_add(&G.things, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
+                    || jthing_mission_add(&G.things, G.misno[G.nmis - 1], gr >= 1 && gr <= 9 ? 1 : gr, (const uint8_t *)b, n)
+                    || jzone_mission_add(&G.zones, (const uint8_t *)b, n)) { G.nmis--; jp_mission_free(&one); free(b); break; }
                 snprintf(nf[G.nmis - 1].file, sizeof nf->file, "%s", m.names[i]);
                 nf[G.nmis - 1].size0 = nf[G.nmis - 1].size = n;
             }
@@ -976,7 +985,7 @@ static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush
 
 static int can_height(const float p[3], float *h);
 static void things_draw(const float f[3], const float r[3], const float u[3], int thick);
-static const uint8_t thing_col[JT_KINDS][3] = { { 255, 60, 60 }, { 190, 90, 255 }, { 70, 170, 255 }, { 255, 110, 210 } };
+static const uint8_t thing_col[JT_KINDS][3] = { { 255, 200, 30 }, { 190, 90, 255 }, { 70, 170, 255 }, { 255, 110, 210 } };
 
 /* m57: is thing k (of the mission's set) shown; the picked one */
 static int thing_shown(int k)
@@ -993,6 +1002,19 @@ static int thing_shown(int k)
     }
 }
 static JThing *thing_here(void) { return thing_shown(G.tsel) ? &G.things.mis[G.mis_sel].now->t[G.tsel] : NULL; }
+
+static void zones_draw(const float f[3], const float r[3], const float u[3], int thick);
+static const uint8_t zone_col[JZ_KINDS][3] = { { 90, 230, 110 }, { 150, 170, 190 } };       /* the game's own, in its view of them */
+
+/* m58: is box k (of the mission's) shown; the picked one */
+static int zone_shown(int k)
+{
+    const JZMis *m;
+    if (!G.showmis || G.brush || G.draw || G.mis_sel < 0 || G.mis_sel >= G.zones.nmis) return 0;
+    m = &G.zones.mis[G.mis_sel];
+    return k >= 0 && k < m->n && m->z[k].used && (m->z[k].kind == JZ_NAME ? G.showname : G.showcam);
+}
+static JZone *zone_here(void) { return zone_shown(G.zsel) ? &G.zones.mis[G.mis_sel].z[G.zsel] : NULL; }
 
 /* m56: is spawn k (in the mission's list) shown; the picked one */
 static int spot_shown(int k)
@@ -1155,7 +1177,27 @@ static void render(void)
                 to_cam(v, 3, cp, f, r, u);
                 for (q = 0; q < 3; q++) { c[q].x = cp[3 * q]; c[q].y = cp[3 * q + 1]; c[q].z = cp[3 * q + 2]; c[q].u = c[q].v = 0; }
                 if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
-                emit(c, NULL, cl[0], cl[1], cl[2], 2, ID_KEEP);
+                emit(c, NULL, cl[0], cl[1], cl[2], 2, ts->t[i].kind == JT_EXIT ? ID_LIGHT : ID_KEEP);
+            }
+        }
+        for (i = 0; G.mis_sel >= 0 && G.mis_sel < G.zones.nmis && i < G.zones.mis[G.mis_sel].n; i++) {  /* m58: exit names and cameras: the sides the view is in front of */
+            const JZone *z = &G.zones.mis[G.mis_sel].z[i];
+            const uint8_t *cl = i == G.zsel ? s_white : zone_col[z->kind];
+            float v[8][3];
+            int k, q;
+            if (!zone_shown(i)) continue;
+            jzone_corners(&z->b, v);
+            for (k = 0; k < 12; k++) {
+                const int way = k / 4, far = k / 2 % 2 ? 1 << way : 0, a = 1 << (way + 1) % 3, b3 = 1 << (way + 2) % 3;
+                const float *n = z->b.n[far ? way + 3 : way], *at = v[far];
+                CV c[3];
+                float cp[9], w[9];
+                if ((G.pos[0] - at[0]) * n[0] + (G.pos[1] - at[1]) * n[1] + (G.pos[2] - at[2]) * n[2] <= 0) continue;
+                memcpy(w, at, 12); memcpy(w + 3, v[far | (k & 1 ? a | b3 : a)], 12); memcpy(w + 6, v[far | (k & 1 ? b3 : a | b3)], 12);
+                to_cam(w, 3, cp, f, r, u);
+                for (q = 0; q < 3; q++) { c[q].x = cp[3 * q]; c[q].y = cp[3 * q + 1]; c[q].z = cp[3 * q + 2]; c[q].u = c[q].v = 0; }
+                if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
+                emit(c, NULL, cl[0], cl[1], cl[2], 2, ID_LIGHT);
             }
         }
     }
@@ -1211,6 +1253,7 @@ static void render(void)
         int k, q, thick = G.rw >= 900 ? 3 : 2;
         float t[3], b2[3];
         things_draw(f, r, u, thick);               /* m57 */
+        zones_draw(f, r, u, thick);                /* m58 */
         if (G.showmarks)
             for (k = 0; k < G.spots.mis[G.mis_sel].n; k++) {    /* positions: spawns green (an arrow where they face), skate-to yellow */
                 const JSpot *e = &G.spots.mis[G.mis_sel].s[k];
@@ -1392,6 +1435,7 @@ static void can_ungrab(void);
 static void soul_ungrab(void);
 static void spot_ungrab(void);
 static void thing_ungrab(void);
+static void zone_ungrab(void);
 static int ed_undo(void)
 {
     struct Undo *u;
@@ -1401,12 +1445,14 @@ static int ed_undo(void)
     if (G.ugrab) { soul_ungrab(); return 1; }   /* m54 */
     if (G.qgrab) { spot_ungrab(); return 1; }   /* m56 */
     if (G.tgrab) { thing_ungrab(); return 1; }  /* m57 */
+    if (G.zgrab) { zone_ungrab(); return 1; }   /* m58 */
     if (!G.nundo) return 0;
     u = &G.undo[--G.nundo];
-    if (u->cans || u->souls || u->spots || u->things) {     /* m51, m54, m56, m57: one of these alone */
+    if (u->cans || u->souls || u->spots || u->things || u->zones) {     /* m51, m54, m56 to m58: one of these alone */
         if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
         else if (u->souls) jsoul_set_state(&G.souls, u->souls);
         else if (u->spots) jspot_set_state(&G.spots, u->spots);
+        else if (u->zones) jzone_set_state(&G.zones, u->zones);
         else {
             const int n0 = G.mis_sel >= 0 && G.mis_sel < G.things.nmis ? G.things.mis[G.mis_sel].now->n : 0;
             jthing_set_state(&G.things, u->things);
@@ -3158,7 +3204,8 @@ static void mis_pick(int k)                     /* mission k of the stage's show
     if (G.ugrab) soul_ungrab();
     if (G.qgrab) spot_ungrab();
     if (G.tgrab) thing_ungrab();
-    G.csel = G.cnew = G.usel = G.qsel = G.tsel = -1;
+    if (G.zgrab) zone_ungrab();
+    G.csel = G.cnew = G.usel = G.qsel = G.tsel = G.zsel = -1;
     G.mis_sel = k;
     G.gsel = -1;
     graf_refresh();
@@ -3169,7 +3216,7 @@ static void mis_show(void)
 {
     static int once;
     G.showmis = 1;
-    if (!once) { once = 1; G.showgraf = G.showmarks = G.showexit = G.showpick = G.showsoul = 1; }
+    if (!once) { once = 1; G.showgraf = G.showmarks = G.showexit = G.showname = G.showpick = G.showsoul = 1; }
     if (!G.mis_done) {
         int i, k = 0;
         mis_load();
@@ -3468,7 +3515,7 @@ static void can_pick(int i)                     /* -1: none; it alone */
     G.csel = i;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = G.zsel = -1;
 }
 
 /* where a can goes for a point on a surface: `up` over the ground, or as far from a wall */
@@ -3605,11 +3652,12 @@ static void can_new(int type, char *msg, size_t msgn)   /* start adding them (-1
     if (G.ugrab) soul_ungrab();
     if (G.qgrab) spot_ungrab();
     if (G.tgrab) thing_ungrab();
+    if (G.zgrab) zone_ungrab();
     if (type >= 0 && (!cans_on() || jcan_list(&G.cans, G.mis_sel) < 0)) {
         snprintf(msg, msgn, "This mission puts out no cans: none can be added.");
         type = -1;
     }
-    if (type >= 0) { can_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
+    if (type >= 0) { can_pick(-1); G.gsel = G.usel = G.qsel = G.tsel = G.zsel = -1; G.sel = -1; pset_clear(); rail_pick(-1); }
     G.cnew = type;
     G.cok = 0;
     G.need = 1;
@@ -3649,7 +3697,7 @@ static void soul_pick(int i)                    /* -1: none; it alone */
     G.usel = i;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.qsel = G.tsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.qsel = G.tsel = G.zsel = -1;
 }
 
 static int soul_snap(void)                      /* the souls as they are, before a change: 0, or -1 no memory */
@@ -3791,7 +3839,7 @@ static void spot_pick(int i, int end)           /* -1: none; it alone */
     G.qsel = i; G.qend = end;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.tsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.tsel = G.zsel = -1;
 }
 
 static int spot_snap(void)                      /* the spawns as they are, before a change: 0, or -1 no memory */
@@ -3893,6 +3941,79 @@ static void car_corners(const JThing *t, const float *p, float deg, float c[8][3
         c[i][0] = p[0] + x * cosf(a) + z * sinf(a);
         c[i][1] = p[1] + y + z * up;
         c[i][2] = p[2] - x * sinf(a) + z * cosf(a);
+    }
+}
+
+/* ---- m58: the mission's exit names and cameras (jzones.h) ---- */
+
+/* the player's feet, were they in the middle of the box: on the ground there, or on its bottom */
+static void zone_feet(const JZBox *b, float out[3])
+{
+    const float half = jzone_side(b, jzone_up(b)) / 2;
+    float h;
+    jzone_middle(b, out);
+    out[1] -= can_height(out, &h) || h > half ? half : h;
+}
+
+/* its camera, or what its arrow turns to */
+static void zone_end(const JZone *z, float out[3])
+{
+    float feet[3];
+    if (z->kind == JZ_NAME) { memcpy(out, z->b.at, 12); return; }
+    zone_feet(&z->b, feet);
+    jzone_cam(&z->b, feet, out);
+}
+
+/* a camera at p: its lens to where it looks */
+static void lens_draw(const float p[3], const float at[3], const float f[3], const float r[3], const float u[3], const uint8_t c[3], int thick)
+{
+    float d[3], s[3], up[3], v[4][3], l = 0;
+    int i, k;
+    for (k = 0; k < 3; k++) { d[k] = at[k] - p[k]; l += d[k] * d[k]; }
+    l = sqrtf(l);
+    if (l < 1e-3f || fabsf(p[0] - G.pos[0]) + fabsf(p[1] - G.pos[1]) + fabsf(p[2] - G.pos[2]) < 1) return;     /* the view is from it */
+    for (k = 0; k < 3; k++) d[k] /= l;
+    l = hypotf(d[0], d[2]);
+    s[0] = l > 1e-3f ? d[2] / l : 1; s[1] = 0; s[2] = l > 1e-3f ? -d[0] / l : 0;
+    up[0] = d[1] * s[2] - d[2] * s[1]; up[1] = d[2] * s[0] - d[0] * s[2]; up[2] = d[0] * s[1] - d[1] * s[0];
+    for (i = 0; i < 4; i++) for (k = 0; k < 3; k++) v[i][k] = p[k] + 18 * d[k] + (i == 1 || i == 2 ? 10 : -10) * s[k] + (i > 1 ? 7 : -7) * up[k];
+    for (i = 0; i < 4; i++) {
+        line3(p, v[i], f, r, u, c[0], c[1], c[2], thick);
+        line3(v[i], v[(i + 1) & 3], f, r, u, c[0], c[1], c[2], thick);
+    }
+}
+
+static void zones_draw(const float f[3], const float r[3], const float u[3], int thick)
+{
+    int i, k;
+    for (i = 0; G.mis_sel >= 0 && G.mis_sel < G.zones.nmis && i < G.zones.mis[G.mis_sel].n; i++) {
+        const JZone *z = &G.zones.mis[G.mis_sel].z[i];
+        const int on = i == G.zsel;
+        const uint8_t *c = on ? s_white : zone_col[z->kind];
+        float v[8][3], mid[3], end[3], feet[3];
+        if (!zone_shown(i)) continue;
+        jzone_corners(&z->b, v);
+        box3(v, f, r, u, c[0], c[1], c[2]);
+        jzone_middle(&z->b, mid);
+        zone_end(z, end);
+        if (z->kind == JZ_NAME) {               /* its arrow turns there; one without an arrow to nothing */
+            if (z->b.what >= JZ_BACK) continue;
+            line3(mid, end, f, r, u, c[0], c[1], c[2], thick);
+            diamond(end, on ? 7.0f : 4.0f, f, r, u, on ? s_yellow : c);
+            continue;
+        }
+        zone_feet(&z->b, feet);
+        feet[1] += JZ_HEAD;
+        line3(end, feet, f, r, u, c[0], c[1], c[2], 1);
+        lens_draw(end, feet, f, r, u, on ? s_yellow : c, thick);
+        if (z->b.what == JZ_SLIDES) {           /* the way it slides, as far as the box goes */
+            const float x = z->b.plane[6], zz = -z->b.plane[4];
+            float lo = 0, hi = 0, a[3], b[3];
+            for (k = 0; k < 8; k++) { const float t = (v[k][0] - end[0]) * x + (v[k][2] - end[2]) * zz; lo = fminf(lo, t); hi = fmaxf(hi, t); }
+            memcpy(a, end, 12); memcpy(b, end, 12);
+            a[0] += x * lo; a[2] += zz * lo; b[0] += x * hi; b[2] += zz * hi;
+            line3(a, b, f, r, u, on ? 255 : c[0], on ? 225 : c[1], on ? 60 : c[2], thick);
+        }
     }
 }
 
@@ -4059,7 +4180,7 @@ static void thing_pick(int i, int pt)           /* -1: none; it alone */
     G.tsel = i; G.tpt = pt;
     G.need = 1;
     if (i < 0) return;
-    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.qsel = -1;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.qsel = G.zsel = -1;
 }
 
 static int thing_snap(void)                     /* the things as they are, before a change: 0, or -1 no memory */
@@ -4191,7 +4312,7 @@ static void thing_del(char *msg, size_t msgn)   /* the picked one, or its picked
     if (!t) return;
     if (G.tgrab) { thing_ungrab(); if (!(t = thing_here())) return; }
     kind = t->kind;
-    if (kind == JT_EXIT) { snprintf(msg, msgn, "An exit can't be removed: the game goes by their numbers. It can be made small, or moved out of the way."); return; }
+    if (kind == JT_EXIT) { snprintf(msg, msgn, "A trigger line can't be removed: the game goes by their numbers. It can be made small, or moved out of the way."); return; }
     if (thing_snap()) return;
     if (kind == JT_WALKER && G.tpt >= 0 && t->n > 1) {
         jthing_point_del(&G.things, G.mis_sel, G.tsel, G.tpt);
@@ -4243,10 +4364,217 @@ static void thing_point_new(char *msg, size_t msgn)     /* one more on somebody'
 
 static void things_to_all(char *msg, size_t msgn)
 {
-    static const char *const what[JT_KINDS] = { "exits", "fall-out areas", "cars", "crowd" };
+    static const char *const what[JT_KINDS] = { "trigger lines", "fall-out areas", "cars", "crowd" };
     const JThing *t = thing_here();
     if (!t || thing_snap()) return;
     snprintf(msg, msgn, "The same %s in all %d missions. Save to keep it.", what[t->kind], jthing_to_all(&G.things, G.mis_sel, t->kind));
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+/* ---- m58: the exit names and cameras: picked, moved, turned and sized; their cameras put elsewhere ---- */
+
+/* how far the mouse is from box i's camera or arrow's point, squared, if near enough; -1 no */
+static float zone_end_at(int i, float mx, float my)
+{
+    const JZone *z = zone_shown(i) ? &G.zones.mis[G.mis_sel].z[i] : NULL;
+    float p[3], x, y, d;
+    if (!z || (z->kind == JZ_NAME && z->b.what >= JZ_BACK)) return -1;
+    zone_end(z, p);
+    if (ed_screen(p, &x, &y)) return -1;
+    d = (x - mx) * (x - mx) + (y - my) * (y - my);
+    return d < 144 ? d : -1;
+}
+
+/* the one under the mouse: by its camera, its edges, then a side seen from outside; -1 none */
+static int zone_at(float mx, float my)
+{
+    static const uint8_t e[12][2] = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 }, { 4, 5 }, { 5, 7 }, { 7, 6 }, { 6, 4 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+    const JZMis *m;
+    float bd = 1e9f, d, v[8][3], f[3], r[3], u[3], ray[3], near = 1e9f;
+    const float foc = (float)G.th * 0.5f / tanf(0.6f);
+    const int px = (int)(mx * (float)G.rw / (float)G.tw), py = (int)(my * (float)G.rh / (float)G.th);
+    int i, k, best = -1;
+    if (G.mis_sel < 0 || G.mis_sel >= G.zones.nmis || px < 0 || py < 0 || px >= G.rw || py >= G.rh) return -1;
+    m = &G.zones.mis[G.mis_sel];
+    for (i = 0; i < m->n; i++) if ((d = zone_end_at(i, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+    if (best >= 0) return best;
+    for (bd = 64, i = 0; i < m->n; i++) {
+        if (!zone_shown(i)) continue;
+        jzone_corners(&m->z[i].b, v);
+        for (k = 0; k < 12; k++) if ((d = line_dist(v[e[k][0]], v[e[k][1]], 64, mx, my)) >= 0 && d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) return best;
+    k = (int)(G.hover >> 28);
+    if (k != ID_STAGE && k != ID_SEE && k != ID_COLL && G.hover) return -1;
+    basis(f, r, u);
+    for (k = 0; k < 3; k++) ray[k] = f[k] + r[k] * ((mx - (float)G.tw * 0.5f) / foc) - u[k] * ((my - (float)G.th * 0.5f) / foc);
+    for (i = 0; i < m->n; i++) {
+        const JZBox *b = &m->z[i].b;
+        float in = 0, out = 1e9f;               /* where along the view it goes in, and out */
+        if (!zone_shown(i)) continue;
+        for (k = 0; k < 6 && in < out; k++) {
+            const float *n = b->n[k], *p = b->p[k];
+            const float at = (p[0] - G.pos[0]) * n[0] + (p[1] - G.pos[1]) * n[1] + (p[2] - G.pos[2]) * n[2], by = ray[0] * n[0] + ray[1] * n[1] + ray[2] * n[2];
+            if (fabsf(by) < 1e-6f) { if (at < 0) out = -1; }
+            else if (by < 0) in = fmaxf(in, at / by);
+            else out = fminf(out, at / by);
+        }
+        if (in >= out || in <= NEAR_Z || in >= near || 1 / in < G.zb[(size_t)py * G.rw + px]) continue;     /* not in front of it; in it; behind something */
+        near = in; best = i;
+    }
+    return best;
+}
+
+static void zone_pick(int i)                    /* -1: none; it alone */
+{
+    G.zsel = i;
+    G.need = 1;
+    if (i < 0) return;
+    G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.qsel = G.tsel = -1;
+}
+
+static int zone_snap(void)                      /* all as they are, before a change: 0, or -1 no memory */
+{
+    struct Undo *u = undo_new();
+    if (!(u->zones = jzone_state(&G.zones))) return -1;
+    G.nundo++;
+    return 0;
+}
+
+static void zone_changed(const char *what, char *msg, size_t msgn)
+{
+    snprintf(msg, msgn, "%s in mission %04d%s. Save to keep it.", what, G.misno[G.mis_sel], jzone_alike(&G.zones, G.mis_sel, G.zsel) > 1 ? " only" : "");
+    G.gdirty = 1; G.leave_ask = 0; G.need = 1;
+}
+
+static void zone_shift(const float d[3])        /* the box, and what goes with it */
+{
+    JZone *z = zone_here();
+    jzone_move(&z->b, d);
+    if (!G.zalone) jzone_along(z, d);
+}
+
+static void zone_end_set(const float p[3])      /* its camera, or its arrow's point, there */
+{
+    JZone *z = zone_here();
+    float feet[3];
+    if (z->kind == JZ_NAME) { memcpy(z->b.at, p, 12); return; }
+    zone_feet(&z->b, feet);
+    jzone_cam_put(&z->b, feet, p);
+}
+
+static void zone_grab(int end)                  /* the box on the mouse, or its camera */
+{
+    const JZone *z = zone_here();
+    float a[3];
+    if (!z || G.zgrab || (end && z->kind == JZ_NAME && z->b.what >= JZ_BACK) || zone_snap()) return;
+    G.zgrab = 1; G.zend = end;
+    jzone_middle(&z->b, a);
+    G.zlevel = end || can_height(a, &G.zup);
+    G.need = 1;
+}
+
+static void zone_ungrab(void)                   /* back where it was */
+{
+    if (!G.zgrab) return;
+    G.zgrab = 0;
+    if (G.nundo && G.undo[G.nundo - 1].zones) { jzone_set_state(&G.zones, G.undo[G.nundo - 1].zones); undo_free(&G.undo[--G.nundo]); }
+    G.need = 1;
+}
+
+static void zone_drop(char *msg, size_t msgn)
+{
+    if (G.zgrab == 1 || !zone_here()) { zone_ungrab(); return; }
+    if (!G.zgrab) return;
+    G.zgrab = 0;
+    zone_changed(!G.zend ? "Moved" : zone_here()->kind == JZ_NAME ? "Arrow turned" : "Camera moved", msg, msgn);
+}
+
+static void zone_raise(float up)                /* what's on the mouse */
+{
+    const float d[3] = { 0, up, 0 };
+    float p[3];
+    if (!G.zend) { zone_shift(d); G.need = 1; return; }
+    zone_end(zone_here(), p);
+    p[1] += up;
+    zone_end_set(p);
+    G.need = 1;
+}
+
+static void zone_follow(float mx, float my)     /* a box along the ground under the mouse; a camera level */
+{
+    const JZone *z = zone_here();
+    float a[3], p[3], mid[3], d[3];
+    int k;
+    if (!z) { zone_ungrab(); return; }
+    jzone_middle(&z->b, mid);
+    if (G.zend) zone_end(z, a); else memcpy(a, mid, 12);
+    if (G.zlevel) {
+        if (ed_ray_y(mx, my, a[1], p) || hypotf(p[0] - G.pos[0], p[2] - G.pos[2]) > 20000 || (G.zend && hypotf(p[0] - mid[0], p[2] - mid[2]) > 5000)) return;     /* the horizon: too far to mean it */
+    } else if (can_place(mx, my, G.zup, p) || s_on_wall) return;
+    for (k = 0; k < 3; k++) d[k] = p[k] - a[k];
+    if (fabsf(d[0]) + fabsf(d[1]) + fabsf(d[2]) < 1e-3f) return;
+    if (G.zend) zone_end_set(p); else zone_shift(d);
+    G.zgrab = 2;
+    G.need = 1;
+}
+
+static void zone_edit(float up, float deg, char *msg, size_t msgn)      /* the picked one raised, or turned */
+{
+    const float d[3] = { 0, up, 0 };
+    JZone *z;
+    if (!zone_here()) return;
+    zone_drop(msg, msgn);
+    if (zone_snap()) return;
+    z = zone_here();
+    if (deg != 0) {
+        float mid[3];
+        jzone_middle(&z->b, mid);
+        jzone_turn(&z->b, deg);
+        if (!G.zalone) jzone_along_turn(z, mid, deg);
+    } else zone_shift(d);
+    zone_changed(deg != 0 ? "Turned" : "Moved", msg, msgn);
+}
+
+static void zone_end_put(const float p[3], char *msg, size_t msgn)      /* its camera, or its arrow's point, there in one go */
+{
+    if (!zone_here()) return;
+    zone_drop(msg, msgn);
+    if (zone_snap()) return;
+    zone_end_set(p);
+    zone_changed(zone_here()->kind == JZ_NAME ? "Arrow turned" : "Camera moved", msg, msgn);
+}
+
+static void zone_what(int to, char *msg, size_t msgn)       /* another sign; a camera that goes another way */
+{
+    JZone *z = zone_here();
+    float feet[3];
+    if (!z || to == z->b.what || G.zgrab || to < 0 || to > (z->kind == JZ_NAME ? JZ_BACK : JZ_HOWS - 1) || zone_snap()) return;
+    if (z->kind == JZ_NAME) z->b.what = to;
+    else { zone_feet(&z->b, feet); jzone_cam_how(&z->b, feet, to); }
+    zone_changed("Changed", msg, msgn);
+}
+
+static void zone_look(void)                     /* the view its camera has of somebody in the middle */
+{
+    const JZone *z = zone_here();
+    float feet[3], p[3], d[3];
+    int k;
+    if (!z || z->kind != JZ_CAMERA) return;
+    zone_feet(&z->b, feet);
+    zone_end(z, p);
+    feet[1] += JZ_HEAD;
+    for (k = 0; k < 3; k++) d[k] = feet[k] - p[k];
+    memcpy(G.pos, p, 12);
+    G.yaw = atan2f(d[0], d[2]);
+    G.pitch = atan2f(d[1], hypotf(d[0], d[2]));
+    G.need = 1;
+}
+
+static void zone_to_all(char *msg, size_t msgn)
+{
+    if (!zone_here() || zone_snap()) return;
+    snprintf(msg, msgn, "The same in all %d missions. Save to keep it.", jzone_to_all(&G.zones, G.mis_sel, G.zsel));
     G.gdirty = 1; G.leave_ask = 0; G.need = 1;
 }
 
@@ -4263,7 +4591,7 @@ static int mis_save_one(int i, const char *dir)
     old = (uint8_t *)read_file(p, &osz);
     if (old && osz == G.mfile[i].size && !jmf_open(&f, old, G.mfile[i].size0)
             && (g < 0 || !jg_write(&G.graf, g, old, osz, &f)) && !jcan_write(&G.cans, i, old, osz, &f) && !jsoul_write(&G.souls, i, old, osz, &f)
-            && !jspot_write(&G.spots, i, old, osz, &f) && !jthing_write(&G.things, i, old, osz, &f))
+            && !jspot_write(&G.spots, i, old, osz, &f) && !jthing_write(&G.things, i, old, osz, &f) && !jzone_write(&G.zones, i, old, osz, &f))
         r = f.n != osz || memcmp(f.b, old, osz) != 0;
     if (r > 0 && g >= 0 && jg_moved(&G.graf, g)) {      /* m46: the paint too, in its .dat */
         int q;
@@ -4323,6 +4651,7 @@ static int save_all(char *msg, size_t msgn)
     soul_drop(gm, sizeof gm);
     spot_drop(gm, sizeof gm);
     if (G.tgrab) thing_drop(gm, sizeof gm);
+    zone_drop(gm, sizeof gm);
     g = G.gdirty;
     if (g) r = mis_save(gm, sizeof gm);
     if (G.dirty) {
@@ -4459,6 +4788,26 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (!strncmp(tok, "tpoint", 6)) { thing_point_new(msg, msgn); if (G.tgrab) { G.tgrab = 2; thing_drop(msg, msgn); } }
         else if (!strncmp(tok, "tdel", 4)) thing_del(msg, msgn);
         else if (!strncmp(tok, "tall", 4)) things_to_all(msg, msgn);
+        else if (!strncmp(tok, "zsel", 4) && G.mis_sel < 0) ;
+        else if (sscanf(tok, "zsel %d %d", &j, &k) == 2) {      /* m58: the k-th of a kind */
+            const JZMis *zm = &G.zones.mis[G.mis_sel];
+            int zi;
+            G.showname = G.showcam = 1;
+            for (zi = 0; zi < zm->n && (zm->z[zi].kind != j || k--); zi++) ;
+            if (zi < zm->n && zone_shown(zi)) zone_pick(zi);
+        }
+        else if (sscanf(tok, "zmove %f %f %f", &a, &b2, &c) == 3) {
+            const float dv[3] = { a, b2, c };
+            if (zone_here() && !zone_snap()) { zone_shift(dv); zone_changed("Moved", msg, msgn); }
+        }
+        else if (sscanf(tok, "zturn %f", &a) == 1) zone_edit(0, a, msg, msgn);
+        else if (sscanf(tok, "zsize %d %f", &k, &a) == 2) { if (zone_here() && k >= 0 && k < 3 && !zone_snap()) { jzone_size(&zone_here()->b, k, fmaxf(a, 1)); zone_changed("Resized", msg, msgn); } }
+        else if (sscanf(tok, "zwhat %d", &k) == 1) zone_what(k, msg, msgn);
+        else if (sscanf(tok, "zcam %f %f %f", &a, &b2, &c) == 3) { const float e[3] = { a, b2, c }; zone_end_put(e, msg, msgn); }
+        else if (sscanf(tok, "zsecs %f", &a) == 1) { if (zone_here() && !zone_snap()) { zone_here()->b.secs = a; zone_changed("Changed", msg, msgn); } }
+        else if (sscanf(tok, "zwith %d", &k) == 1) G.zalone = !k;
+        else if (!strncmp(tok, "zlook", 5)) zone_look();
+        else if (!strncmp(tok, "zall", 4)) zone_to_all(msg, msgn);
         else if (sscanf(tok, "qsel %d %d", &k, &j) == 2) { G.showwarp = 1; spot_pick(k, j); }     /* m56 */
         else if (sscanf(tok, "qput %f %f %f", &a, &b2, &c) == 3) {
             const float at[3] = { a, b2, c };
@@ -4622,7 +4971,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
                 printf("mission %04d %s: crowd %d, positions %d, warps %d, exits %d, teleporters %d, cans %d, souls %d, parked %d\n", G.misno[k3],
                        jp_mission_name(G.misno[k3]), ms->ped.npath, ms->nsp, ms->ndw, ms->nexit, ms->ntp, ms->npk, ms->nsoul, ms->ncar);
             }
-            mis_show(); G.showcars = G.showmarks = G.showped = G.showwarp = G.showexit = G.showpick = G.showsoul = G.showparked = 1;
+            mis_show(); G.showcars = G.showmarks = G.showped = G.showwarp = G.showexit = G.showpick = G.showsoul = G.showparked = G.showname = G.showcam = 1;
         }
         else if (!strncmp(tok, "rtype ", 6)) { G.drawflag = (uint32_t)strtoul(tok + 6, NULL, 16); }
         else if (!strncmp(tok, "types", 5)) { int n[RC_N], k3; rails_count(n); for (k3 = 0; k3 < RC_N; k3++) printf("rails part %d: %d\n", k3, n[k3]); }
@@ -4794,7 +5143,7 @@ static float thing_field(struct nk_context *ctx, const char *label, float lo, fl
 
 static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
 {
-    static const char *const all_of[JT_KINDS] = { "These exits", "These areas", "These cars", "This crowd" };
+    static const char *const all_of[JT_KINDS] = { "These lines", "These areas", "These cars", "This crowd" };
     const struct nk_color dim = nk_rgb(150, 150, 160);
     const JThing *t = thing_here();
     const int kind = t->kind, n = t->n, all = jthing_alike(&G.things, G.mis_sel, kind), area = kind == JT_EXIT || kind == JT_FALL;
@@ -4804,7 +5153,7 @@ static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msg
     int k, first = 0, q;
     nk_layout_row_dynamic(ctx, row - 6, 1);
     if (kind == JT_EXIT) {
-        nk_label(ctx, "Exit, or a line that acts", NK_TEXT_LEFT);
+        nk_label(ctx, "Trigger line", NK_TEXT_LEFT);
         for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
     } else if (kind == JT_FALL) nk_label(ctx, "Fall-out area", NK_TEXT_LEFT);
     else if (kind == JT_CAR) nk_label(ctx, "Parked car", NK_TEXT_LEFT);
@@ -4826,6 +5175,15 @@ static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msg
         w = jthing_dir(&G.things, G.mis_sel, G.tsel);
         v = thing_field(ctx, "#Direction:", -360, w, 360, 5);
         if (v != w && !(run_first(who + 1) && thing_snap())) { jthing_turn(&G.things, G.mis_sel, G.tsel, v - w); if (kind == JT_CAR) car_settle(); thing_changed("Turned", kind, msg, msgn); }
+    }
+    if (kind == JT_EXIT) {                      /* m58: the way it's crossed */
+        float way[3];
+        jthing_exit_way(&G.things, G.mis_sel, G.tsel, way);
+        if (hypotf(way[0], way[2]) > 0.1f) {
+            w = atan2f(way[0], way[2]) * 180 / 3.14159265f;
+            v = thing_field(ctx, "#Crossed facing:", -360, w, 360, 5);
+            if (v != w && !(run_first(who + 1) && thing_snap())) { jthing_turn(&G.things, G.mis_sel, G.tsel, v - w); thing_changed("Turned", kind, msg, msgn); }
+        }
     }
     for (q = 0; q < 2 && area; q++) {
         w = jthing_side(&G.things, G.mis_sel, G.tsel, q);
@@ -4856,6 +5214,126 @@ static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msg
             snprintf(s, sizeof s, "%s in all %d missions", all_of[kind], all);
             if (nk_button_label(ctx, s)) things_to_all(msg, msgn);
         } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, dim, G.tgrab ? "Right click puts it back" : "The same in all %d missions", all);
+    }
+}
+
+/* m58: the picked exit name or camera */
+static float zone_field(struct nk_context *ctx, const char *label, float lo, float v, float hi, float step)
+{
+    const float was = v < lo ? lo : v > hi ? hi : v;
+    float now = was;
+    nk_property_float(ctx, label, lo, &now, hi, step, step / 5);
+    return now == was || G.zgrab ? v : now;
+}
+
+static void sign_name(int sign, char *out, size_t n)
+{
+    const int st = jzone_sign_stage(sign);
+    const char *t = NULL;
+    char nm[16];
+    if (st >= 0) { snprintf(nm, sizeof nm, "Stg%02d", st); if (!(t = jp_stage_title(nm, 0))) t = jp_stage_title(nm, 1); }
+    if (sign >= JZ_BACK) snprintf(out, n, "No way through (no arrow)");
+    else if (t) snprintf(out, n, "%s", t);
+    else snprintf(out, n, "Sign %d (the game has no use of it)", sign);
+}
+
+/* where its camera is, seen from the player: which way it looks, how far, how high */
+static void zone_cam_fields(struct nk_context *ctx, int who, char *msg, size_t msgn)
+{
+    const float deg = 180 / 3.14159265f;
+    JZone *z = zone_here();
+    JZBox now = z->b;
+    float feet[3], p[3], dir0, dir, far0, far, up0, up, secs0, secs;
+    zone_feet(&z->b, feet);
+    zone_end(z, p);
+    far = far0 = hypotf(p[0] - feet[0], p[2] - feet[2]);
+    dir = dir0 = far0 > 1e-2f ? atan2f(feet[0] - p[0], feet[2] - p[2]) * deg : 0;
+    up = up0 = p[1] - feet[1];
+    secs = secs0 = now.secs == 0 ? 1 : now.secs;
+    dir = zone_field(ctx, "#Faces:", -360, dir0, 360, 5);
+    far = zone_field(ctx, "#Away:", 1, far0, 5000, 5);
+    if (now.what != JZ_SLIDES) up = zone_field(ctx, "#Up:", -5000, up0, 5000, 5);
+    if (now.what == JZ_GLIDES) secs = zone_field(ctx, "#Seconds to get there:", 0.1f, secs0, 60, 0.1f);
+    if (dir == dir0 && far == far0 && up == up0 && secs == secs0) return;
+    if (dir != dir0 && far0 > 1e-2f) jzone_cam_turn(&now, feet, dir - dir0);
+    if (far != far0 || up != up0 || (dir != dir0 && far0 <= 1e-2f)) {
+        const float to[3] = { feet[0] - sinf(dir / deg) * far, feet[1] + up, feet[2] - cosf(dir / deg) * far };
+        jzone_cam_put(&now, feet, to);
+    }
+    if (secs != secs0) now.secs = secs;
+    if (run_first(who) && zone_snap()) return;
+    zone_here()->b = now;
+    zone_changed("Camera moved", msg, msgn);
+}
+
+static void zone_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
+{
+    static const char *const how[JZ_HOWS] = { "Stands there", "Slides along, facing you", "Keeps as far from you", "Glides there, then stands" };
+    const struct nk_color dim = nk_rgb(150, 150, 160);
+    const JZone *z = zone_here();
+    const int name = z->kind == JZ_NAME, all = jzone_alike(&G.zones, G.mis_sel, G.zsel), who = 7000000 + 8 * G.zsel, arrow = !name || z->b.what < JZ_BACK;
+    const int up = jzone_up(&z->b);
+    static char signs[JZ_BACK + 1][64];
+    const char *items[JZ_BACK + 1];
+    char t[96];
+    float mid[3], d, v, w;
+    int first = 0, k, to, with = !G.zalone;
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    nk_label(ctx, name ? "Exit name: in here, its sign shows" : "Camera: in here, the view is from it", NK_TEXT_LEFT);
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (name) {
+        for (k = 0; k <= JZ_BACK; k++) { sign_name(k, signs[k], sizeof signs[k]); items[k] = signs[k]; }
+        to = nk_combo(ctx, items, JZ_BACK + 1, z->b.what < 0 || z->b.what > JZ_BACK ? JZ_BACK : z->b.what, (int)row - 6, nk_vec2(420, 380));
+        if (to != z->b.what && !(to == JZ_BACK && z->b.what > JZ_BACK)) zone_what(to, msg, msgn);
+    } else {
+        to = nk_combo(ctx, how, JZ_HOWS, z->b.what < 0 || z->b.what >= JZ_HOWS ? 0 : z->b.what, (int)row - 6, nk_vec2(300, 200));
+        if (to != z->b.what && z->b.what >= 0 && z->b.what < JZ_HOWS) zone_what(to, msg, msgn);
+    }
+    nk_layout_row_dynamic(ctx, row - 6, 1);
+    jzone_middle(&z->b, mid);
+    d = height_field(ctx, G.zgrab && !G.zend && !G.zlevel ? &G.zup : NULL, mid, who, &first);
+    if (d != 0 && !G.zgrab && !(first && zone_snap())) {
+        const float m[3] = { 0, d, 0 };
+        zone_shift(m);
+        zone_changed("Moved", msg, msgn);
+    }
+    w = jzone_dir(&z->b);
+    v = zone_field(ctx, "#Turned:", -360, w, 360, 5);
+    if (v != w && !(run_first(who + 1) && zone_snap())) {
+        JZone *zz = zone_here();
+        jzone_turn(&zz->b, v - w);
+        if (!G.zalone) jzone_along_turn(zz, mid, v - w);
+        zone_changed("Turned", msg, msgn);
+    }
+    for (k = 0; k < 3; k++) {
+        const int way = (up + 1 + k) % 3;
+        w = jzone_side(&z->b, way);
+        v = zone_field(ctx, k == 0 ? "#Length:" : k == 1 ? "#Width:" : "#Tall:", 1, w, 100000, 10);
+        if (v != w && !(run_first(who + 2 + k) && zone_snap())) { jzone_size(&zone_here()->b, way, v); zone_changed("Resized", msg, msgn); }
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (btn_on(ctx, G.zgrab && !G.zend ? "Click to drop it" : "Move (G)", G.zgrab && !G.zend)) zone_grab(0);
+    if (nk_button_label(ctx, "Deselect (Esc)")) { zone_drop(msg, msgn); zone_pick(-1); return; }
+    if (arrow) {
+        nk_layout_row_dynamic(ctx, row - 8, 1);
+        if (check(ctx, name ? "The arrow's point moves too" : "Its camera moves with it", &with)) G.zalone = !with;
+        nk_label_colored(ctx, name ? "The point its arrow turns to:" : "Its camera, with you in the middle:", NK_TEXT_LEFT, dim);
+        if (!name) {
+            nk_layout_row_dynamic(ctx, row - 6, 1);
+            zone_cam_fields(ctx, who + 5, msg, msgn);
+        }
+        nk_layout_row_dynamic(ctx, row - 4, name ? 1 : 2);
+        if (btn_on(ctx, G.zgrab && G.zend ? "Click to drop it" : "Move it (C)", G.zgrab && G.zend)) zone_grab(1);
+        if (!name && nk_button_label(ctx, "Look from it")) zone_look();
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (nk_button_label(ctx, name ? "Put it where I am" : "Put it where I'm looking from")) zone_end_put(G.pos, msg, msgn);
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (all > 1) {
+        if (!G.zgrab && jzone_same(&G.zones, G.mis_sel, G.zsel) < all) {
+            snprintf(t, sizeof t, "The same in all %d missions", all);
+            if (nk_button_label(ctx, t)) zone_to_all(msg, msgn);
+        } else nk_labelf_colored(ctx, NK_TEXT_CENTERED, dim, G.zgrab ? "Right click puts it back" : "The same in all %d missions", all);
     }
 }
 
@@ -5072,7 +5550,7 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "G", "Move it with the mouse, click to drop" },
         { "", "(what's a mission's: over walls and floors)" },
         { "Right click", "Put it back (while moving)" },
-        { "C", "Move a picked soul's camera, click to drop" },
+        { "C", "Move a picked soul's or area's camera, click to drop" },
         { "[ / ]", "Turn 15 degrees (a soul: its camera)" },
         { "Shift+[ / ]", "Turn 90 degrees" },
         { "Page Up / Down", "Raise / lower 1 (Shift: 10)" },
@@ -5236,6 +5714,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         if (soul_here()) soul_panel(ctx, row, msg, msgn);   /* m54 */
         else if (spot_here()) spot_panel(ctx, row, msg, msgn);  /* m56 */
         else if (thing_here()) thing_panel(ctx, row, msg, msgn);    /* m57 */
+        else if (zone_here()) zone_panel(ctx, row, msg, msgn);      /* m58 */
         if (cans_on() && (G.csel >= 0 || G.cnew >= 0)) {    /* m51 */
             static const int ty[3] = { JC_YELLOW, JC_BLUE, JC_RED2 };
             static const char *const nm[3] = { "Yellow", "Blue", "Red" };
@@ -5308,7 +5787,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             }
             if (nk_button_label(ctx, "Delete (Del)")) obj_delete();
             if (nk_button_label(ctx, "Deselect (Esc)")) obj_unpick();
-        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0 && !soul_here() && !spot_here() && !thing_here()) {
+        } else if (!G.draw && G.s.has_bin && G.ed_ok && G.rsel < 0 && !G.brush && !(graf_on() && G.gsel >= 0) && G.csel < 0 && G.cnew < 0 && !soul_here() && !spot_here() && !thing_here() && !zone_here()) {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, graf_on() || cans_on() || souls_on() ? "Click anything to pick it" : "Click a prop, rail or map piece", NK_TEXT_LEFT, dim);
             if (graf_on() && graf_mis() >= 0) {         /* m50 */
@@ -5391,8 +5870,12 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 check(ctx, t, &G.showmarks);
                 snprintf(t, sizeof t, "Fall-out warps, purple (%d)", ms->ndw);
                 check(ctx, t, &G.showwarp);
-                snprintf(t, sizeof t, "Exits, red (%d)", ms->nexit + ms->ntp);
+                snprintf(t, sizeof t, "Trigger lines, exits, yellow (%d)", ms->nexit + ms->ntp);
                 check(ctx, t, &G.showexit);
+                snprintf(t, sizeof t, "Exit names, green areas (%d)", jzone_count(&G.zones, G.mis_sel, JZ_NAME));      /* m58 */
+                check(ctx, t, &G.showname);
+                snprintf(t, sizeof t, "Cameras, grey areas (%d)", jzone_count(&G.zones, G.mis_sel, JZ_CAMERA));
+                check(ctx, t, &G.showcam);
                 snprintf(t, sizeof t, "Spray cans (%d)", G.cans.mis[G.mis_sel].n);
                 check(ctx, t, &G.showpick);
                 snprintf(t, sizeof t, "Graffiti souls, white (%d)", ms->nsoul);
@@ -5649,6 +6132,17 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     if (KEYHIT(SDL_SCANCODE_LEFTBRACKET) && !G.tgrab) thing_edit(0, shift ? -90.0f : -15.0f, msg, msgn);
                     if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET) && !G.tgrab) thing_edit(0, shift ? 90.0f : 15.0f, msg, msgn);
                 }
+                if (zone_here()) {                    /* m58 */
+                    const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
+                    if (KEYHIT(SDL_SCANCODE_DELETE)) snprintf(msg, msgn, "It can't be removed: the game goes by their numbers. It can be made small, or moved out of the way.");
+                    if (!ctrl && KEYHIT(SDL_SCANCODE_G)) zone_grab(0);
+                    if (!ctrl && KEYHIT(SDL_SCANCODE_C)) zone_grab(1);
+                    if (up != 0 && G.zgrab && !G.zend && !G.zlevel) G.zup += up;
+                    else if (up != 0 && G.zgrab) { zone_raise(up); G.zgrab = 2; }
+                    else if (up != 0) zone_edit(up, 0, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_LEFTBRACKET) && !G.zgrab) zone_edit(0, shift ? -90.0f : -15.0f, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET) && !G.zgrab) zone_edit(0, shift ? 90.0f : 15.0f, msg, msgn);
+                }
                 if (spot_here()) {                    /* m56 */
                     const float up = ((KEYHIT(SDL_SCANCODE_PAGEUP) ? 1.0f : 0) - (KEYHIT(SDL_SCANCODE_PAGEDOWN) ? 1.0f : 0)) * (shift ? 10.0f : 1.0f);
                     if (!ctrl && KEYHIT(SDL_SCANCODE_G)) spot_grab();
@@ -5713,6 +6207,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.tgrab) thing_ungrab();
                     else if (G.tsel >= 0 && G.tpt >= 0) thing_pick(G.tsel, -1);
                     else if (G.tsel >= 0) thing_pick(-1, -1);
+                    else if (G.zgrab) zone_ungrab();
+                    else if (G.zsel >= 0) zone_pick(-1);
                     else if (G.brush) brush_set(0);
                     else if (G.rpt >= 0) G.rpt = -1;
                     else if (G.rsel >= 0) rail_pick(-1);
@@ -5736,6 +6232,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 if (G.tgrab) {                        /* m57 */
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) thing_ungrab();
                     else if (!G.need && !G.moving) thing_follow(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
+                }
+                if (G.zgrab) {                        /* m58 */
+                    if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) zone_ungrab();
+                    else if (!G.need && !G.moving) zone_follow(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                 }
                 if (G.qgrab) {                        /* m56 */
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) spot_ungrab();
@@ -5766,6 +6266,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.ugrab) { if (!G.pmoved) soul_drop(msg, msgn); }
                     else if (G.qgrab) { if (!G.pmoved) spot_drop(msg, msgn); }
                     else if (G.tgrab) { if (!G.pmoved) thing_drop(msg, msgn); }
+                    else if (G.zgrab) { if (!G.pmoved) zone_drop(msg, msgn); }
                     else if (!G.pmoved && !shift && (qh = thing_point_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) >= 0) thing_pick(G.tsel, qh);      /* m57: a point of the picked one before all else */
                     else if (G.cnew >= 0) { if (!G.pmoved) can_put(msg, msgn); }
                     else if (G.draw) {                /* m29j: a point of the rail */
@@ -5783,6 +6284,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                             else { brush_mark(t); brush_paint(); }
                         }
                     }
+                    else if (!G.pmoved && !shift && zone_end_at(G.zsel, in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0) zone_grab(1);    /* m58 */
                     else if (!G.pmoved && !shift && soul_cam_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) soul_cam_grab();     /* m55 */
                     else if (!G.pmoved && !shift && soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) >= 0)    /* m54 */
                         soul_pick(soul_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
@@ -5790,8 +6292,9 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                         can_pick(can_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y));
                     else if (!G.pmoved && !shift && (qh = spot_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y, &qe)) >= 0) spot_pick(qh, qe);     /* m56 */
                     else if (!G.pmoved && !shift && (qh = thing_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) >= 0) thing_pick(qh, -1);     /* m57 */
+                    else if (!G.pmoved && !shift && (qh = zone_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y)) >= 0) zone_pick(qh);   /* m58 */
                     else if (!G.pmoved) {             /* a click: the prop or piece under it, or none */
-                        G.csel = G.usel = G.qsel = G.tsel = -1;
+                        G.csel = G.usel = G.qsel = G.tsel = G.zsel = -1;
                         uint32_t id = G.hover, l = id >> 28, ti = id & 0x0FFFFFFFu;
                         int pk = -1, rl = shift ? -1 : rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                         rail_pick(rl);                  /* m34: a rail before what it lies on */
@@ -5836,7 +6339,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                 int mx = (int)((in->mouse.pos.x - b.x) / (float)G.tw * (float)G.rw), my = (int)((in->mouse.pos.y - b.y) / (float)G.th * (float)G.rh);
                 if (mx >= 0 && my >= 0 && mx < G.rw && my < G.rh) G.hover = G.idb[(size_t)my * G.rw + mx];
             }
-            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && !G.tgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
+            G.hrail = hover && !G.draw && !G.brush && !G.grab && !G.ggrab && !G.cgrab && !G.ugrab && !G.qgrab && !G.tgrab && !G.zgrab && G.cnew < 0 && !G.rdrag ? rail_at(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y) : -1;
             if (G.brush && !G.press) brush_mark((G.hover >> 28) == ID_COLL ? (int)(G.hover & 0x0FFFFFFFu) : -1);   /* m38 */
             if (G.rail && !G.draw && rail_editable(G.rsel)) {   /* m34: the picked rail's points */
                 struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
