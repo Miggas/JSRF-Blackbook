@@ -27,6 +27,7 @@
 #include "jzones.h"
 #include "jexits.h"
 #include "jnewmis.h"
+#include "jshape.h"
 #include "util.h"
 
 /* what is under a pixel: the layer in the top bits, the triangle below */
@@ -153,6 +154,11 @@ static struct {
     int rdrag;                             /* its point dragged: 1 pressed, 2 moving */
     int hrail;                             /* the rail under the mouse (-1) */
     int surfsaved;                         /* m38: the files have surfaces painted here */
+    int shape;                             /* m60: the collision's shape changed (brush is on too) */
+    uint8_t *spick; int nspick, slike;     /* its faces picked; the model of the last (-1) */
+    float shit[3], snrm[3];                /* where that was clicked, and the way it faces */
+    int scor, sgrab; float sfrom[3], sto[3];       /* a corner of theirs picked, where it is and where it goes; it follows the mouse */
+    int sbox, bgrab, sseen, sin; JSBox sbx;        /* the box, following the mouse; what's seen goes with it; what's cut is like inside */
     int brush, btype, bhow;                /* m38: surfaces painted: on, the type (jst_surf's), what a click takes (BR_) */
     int *cadj;                             /* a collision triangle's neighbour across each edge (3 each, -1 none) */
     uint8_t *cmark; int nmark, bat;        /* what a click would take, for the triangle bat (-1 none) */
@@ -256,10 +262,12 @@ static void overview(void)
 }
 
 static void mis_drop(void);
+static void shape_forget(void);
 int s3d_open(const char *dir, const char *name, char *err, size_t errn)
 {
     int k;
     s3d_close();
+    shape_forget();                             /* m60 */
     if (jst_load(dir, name, &G.s, err, errn)) return -1;
     G.open = 1;
     snprintf(G.dir, sizeof G.dir, "%s", dir);
@@ -360,6 +368,7 @@ int s3d_open(const char *dir, const char *name, char *err, size_t errn)
     G.rbytype = 1;                              /* m32 */
     surf_count();
     G.surfsaved = 0;
+    G.shape = 0; free(G.spick); G.spick = NULL; G.nspick = G.scor = G.sgrab = G.sbox = G.bgrab = 0; G.slike = -1;  /* m60 */
     G.brush = 0; G.btype = jst_surf_index(32); G.bhow = BR_TRI; G.bat = -1;   /* m38 */
     for (k = 0; k < JST_NSURF; k++) G.surf[k] = 1;
     G.vv = (float *)malloc(sizeof(float) * 3 * (size_t)(G.s.nv + 1));
@@ -908,6 +917,7 @@ static void to_cam(const float *p, int n, float *out, const float f[3], const fl
 }
 
 static int s_line_rail;                         /* m34: the lines drawn now are this rail's (+1), 0 none */
+static int s_line_over;                         /* m60: lines seen through what's in front */
 static void line3(const float *a, const float *b, const float f[3], const float r[3], const float u[3], uint8_t cr, uint8_t cg, uint8_t cb, int thick)
 {
     float pa[3], pb[3], ia, ib, ax, ay, bx, by, dx, dy, s0 = 0, s1 = 1;
@@ -947,7 +957,7 @@ static void line3(const float *a, const float *b, const float f[3], const float 
                 uint8_t *o;
                 if (xx < 0 || yy < 0 || xx >= G.rw || yy >= G.rh) continue;
                 i = (size_t)yy * G.rw + xx;
-                if (iz < G.zb[i] * 0.97f) continue;   /* hidden (a little slack: rails lie on their edges) */
+                if (!s_line_over && iz < G.zb[i] * 0.97f) continue;   /* hidden (a little slack: rails lie on their edges) */
                 o = G.fb + i * 4;
                 o[0] = cr; o[1] = cg; o[2] = cb;
                 if (s_line_rail) G.rb[i] = (uint16_t)s_line_rail;
@@ -1002,6 +1012,7 @@ static int graf_on(void) { return G.showmis && G.showgraf && G.ghere && !G.brush
 
 static int can_height(const float p[3], float *h);
 static void things_draw(const float f[3], const float r[3], const float u[3], int thick);
+static void shape_draw(const float f[3], const float r[3], const float u[3], int thick);     /* m60 */
 static const uint8_t thing_col[JT_KINDS][3] = { { 255, 200, 30 }, { 190, 90, 255 }, { 70, 170, 255 }, { 255, 110, 210 } };
 
 /* m57: is thing k (of the mission's set) shown; the picked one */
@@ -1159,7 +1170,8 @@ static void render(void)
                 }
                 if (c[0].z < NEAR_Z && c[1].z < NEAR_Z && c[2].z < NEAR_Z) continue;
                 l = shade(G.s.cp + ix[0] * 3, G.s.cp + ix[1] * 3, G.s.cp + ix[2] * 3, 0.45f, 1.0f);
-                if (G.brush && G.cmark && G.cmark[i] && G.s.csurf[i] != jst_surf[G.btype].flag) {   /* m38: what a click would paint: white */
+                if (G.shape && G.spick && G.spick[i]) { emit(c, NULL, 255, 140, 40, over ? 2 : 0, ID_OF(ID_COLL, i)); continue; }   /* m60: picked */
+                if (G.brush && G.cmark && G.cmark[i] && (G.shape ? !G.sbox : G.s.csurf[i] != jst_surf[G.btype].flag)) {   /* m38: what a click would paint: white */
                     emit(c, NULL, 255, 255, 255, over ? 2 : 0, ID_OF(ID_COLL, i));
                     continue;
                 }
@@ -1265,6 +1277,7 @@ static void render(void)
                 }
             }
     }
+    if (G.shape) shape_draw(f, r, u, G.rw >= 900 ? 3 : 2);      /* m60 */
     if (G.showmis && G.msn && G.mis_sel >= 0 && G.mis_sel < G.nmis) {   /* m29s: the picked mission's data */
         const JMission *ms = &G.msn[G.mis_sel];
         int k, q, thick = G.rw >= 900 ? 3 : 2;
@@ -1453,6 +1466,7 @@ static void soul_ungrab(void);
 static void spot_ungrab(void);
 static void thing_ungrab(void);
 static void zone_ungrab(void);
+static int shape_undo(void);
 static int ed_undo(void)
 {
     struct Undo *u;
@@ -1463,7 +1477,7 @@ static int ed_undo(void)
     if (G.qgrab) { spot_ungrab(); return 1; }   /* m56 */
     if (G.tgrab) { thing_ungrab(); return 1; }  /* m57 */
     if (G.zgrab) { zone_ungrab(); return 1; }   /* m58 */
-    if (!G.nundo) return 0;
+    if (!G.nundo) return shape_undo();          /* m60 */
     u = &G.undo[--G.nundo];
     if (u->cans || u->souls || u->spots || u->things || u->zones || u->exits) {     /* m51, m54, m56 to m59: one of these alone */
         if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
@@ -4863,6 +4877,374 @@ static int save_all(char *msg, size_t msgn)
     return r;
 }
 
+/* ---- m60: the collision's shape: faces taken out, corners moved, a box cut out or put in (jshape.h) ----
+ * Each change is made in the stage's files and the stage read again, so what's picked is always as in them;
+ * undoing one puts the files back as they were. */
+
+#define SHAPE_UNDO 32
+typedef struct { char file[64]; uint8_t *d; size_t n; } ShapeFile;
+typedef struct { ShapeFile f[66]; int n; } ShapeWas;
+static ShapeWas s_swas[SHAPE_UNDO];
+static int s_nswas, s_sagain;                   /* s_sagain: the same stage read again: they stay */
+
+static void shape_free(ShapeWas *w) { int i; for (i = 0; i < w->n; i++) free(w->f[i].d); memset(w, 0, sizeof *w); }
+static void shape_forget(void) { if (!s_sagain) while (s_nswas > 0) shape_free(&s_swas[--s_nswas]); }
+
+static void shape_clear(void)                   /* nothing picked */
+{
+    free(G.spick); G.spick = NULL;
+    G.nspick = G.scor = G.sgrab = G.sbox = G.bgrab = 0;
+    G.slike = -1;
+    G.need = 1;
+}
+
+/* the stage read again from its files, seen from the same place with the same things shown. 0, -1 it's closed */
+static int stage_again(char *msg, size_t msgn)
+{
+    const float cam[6] = { G.pos[0], G.pos[1], G.pos[2], G.yaw, G.pitch, G.speed };
+    const int on[] = { G.vis, G.see, G.prop, G.shadow, G.shadows, G.coll, G.rail, G.rbytype, G.showmis, G.mopen, G.mistab, G.brush, G.bhow, G.shape, G.showcars };
+    const int no = G.mis_done && G.mis_sel >= 0 && G.mis_sel < G.nmis ? G.misno[G.mis_sel] : -1;
+    int surf[JST_NSURF], r;
+    char dir[sizeof G.dir], name[sizeof G.sname];
+    memcpy(surf, G.surf, sizeof surf);
+    snprintf(dir, sizeof dir, "%s", G.dir);
+    snprintf(name, sizeof name, "%s", G.sname);
+    shape_clear();
+    s_sagain = 1;
+    r = s3d_open(dir, name, msg, msgn);
+    s_sagain = 0;
+    if (r) return -1;
+    if (no >= 0) s3d_set_mission(no);
+    memcpy(G.surf, surf, sizeof surf);
+    memcpy(G.pos, cam, 12); G.yaw = cam[3]; G.pitch = cam[4]; G.speed = cam[5];
+    G.vis = on[0]; G.see = on[1]; G.prop = on[2]; G.shadow = on[3]; G.shadows = on[4]; G.coll = on[5]; G.rail = on[6]; G.rbytype = on[7];
+    G.showmis = on[8]; G.mopen = on[9]; G.mistab = on[10]; G.brush = on[11]; G.bhow = on[12]; G.shape = on[13]; G.showcars = on[14];
+    G.need = 1;
+    return 0;
+}
+
+static void shape_set(int on, char *msg, size_t msgn)
+{
+    if (on == G.shape) return;
+    if (on) {
+        if (G.dirty || G.gdirty) { snprintf(msg, msgn, "Save first (Ctrl+S): this changes the stage's files, and they have to be as shown."); return; }
+        if (G.brush) brush_set(0);
+        if (G.nundo && stage_again(msg, msgn)) return;       /* saved since: the pieces as they are in the files now */
+        brush_set(1);
+        G.shape = 1;
+        shape_clear();
+    } else {
+        G.shape = 0;
+        shape_clear();
+        if (G.brush) brush_set(0);
+    }
+}
+
+/* the picked faces' corners, each place once: how many */
+static int shape_corners(float (*p)[3], int most)
+{
+    int i, k, j, n = 0;
+    for (i = 0; G.nspick && i < G.s.nct; i++) {
+        if (!G.spick[i]) continue;
+        for (k = 0; k < 3; k++) {
+            const float *q = G.s.cp + (size_t)G.s.cix[3 * i + k] * 3;
+            for (j = 0; j < n; j++) if (fabsf(p[j][0] - q[0]) + fabsf(p[j][1] - q[1]) + fabsf(p[j][2] - q[2]) < 0.03f) break;
+            if (j < n) continue;
+            if (n == most) return n;
+            memcpy(p[n++], q, 12);
+        }
+    }
+    return n;
+}
+#define SHAPE_CORNERS 64
+
+static void shape_pick(int t, int more)         /* what a click on triangle t takes; more: with those picked, or out of them */
+{
+    int i, all = 1;
+    brush_mark(t);
+    if (!G.nmark || !G.cmark) return;
+    if (!G.spick && !(G.spick = (uint8_t *)calloc((size_t)G.s.nct + 1, 1))) return;
+    for (i = 0; i < G.s.nct; i++) if (G.cmark[i] && !G.spick[i]) all = 0;
+    if (!more) memset(G.spick, 0, (size_t)G.s.nct);
+    for (G.nspick = i = 0; i < G.s.nct; i++) { if (G.cmark[i]) G.spick[i] = (uint8_t)(!more || !all); G.nspick += G.spick[i]; }
+    G.slike = G.ctm ? G.ctm[t] : -1;
+    G.scor = G.sgrab = 0;
+    G.need = 1;
+}
+
+/* where the box goes for a place on a surface: a wall's foot there and into it, or on a floor and the way the view looks */
+static void shape_box_at(const float at[3], const float n[3])
+{
+    G.sbx.at[0] = at[0]; G.sbx.at[1] = at[1]; G.sbx.at[2] = at[2];
+    if (fabsf(n[1]) < 0.7f) {
+        const float out[3] = { at[0] + 5 * n[0], at[1] + 1, at[2] + 5 * n[2] };
+        float y;
+        G.sbx.yaw = atan2f(-n[0], -n[2]) * 180 / 3.14159265f;
+        G.sbx.at[1] = jg_ground(&G.s, out, 200, &y) ? at[1] - G.sbx.h / 2 : y;
+    }
+    G.need = 1;
+}
+static void shape_box_new(void)
+{
+    if (G.sbx.w < 1) { G.sbx.w = 80; G.sbx.h = 60; G.sbx.d = 80; G.sseen = 1; }
+    G.sbx.yaw = G.yaw * 180 / 3.14159265f;
+    shape_box_at(G.shit, G.snrm);
+    G.sbox = 1;
+}
+
+/* the nearest visible stage face a line from a goes through within len; its triangle, -1 */
+static int shape_seen_at(const float a[3], const float d[3], float len)
+{
+    int i, k, best = -1;
+    for (i = 0; i < G.s.nt; i++) {
+        const float *v[3];
+        float e1[3], e2[3], pv[3], tv[3], qv[3], det, x, y, t;
+        if (G.s.tkind[i] != JST_T_STAGE || !G.s.tgroup || G.s.tgroup[i] < 0) continue;
+        for (k = 0; k < 3; k++) v[k] = G.s.p + (size_t)G.s.ix[3 * i + k] * 3;
+        for (k = 0; k < 3; k++) { e1[k] = v[1][k] - v[0][k]; e2[k] = v[2][k] - v[0][k]; tv[k] = a[k] - v[0][k]; }
+        pv[0] = d[1] * e2[2] - d[2] * e2[1]; pv[1] = d[2] * e2[0] - d[0] * e2[2]; pv[2] = d[0] * e2[1] - d[1] * e2[0];
+        det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+        if (fabsf(det) < 1e-6f) continue;
+        x = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+        qv[0] = tv[1] * e1[2] - tv[2] * e1[1]; qv[1] = tv[2] * e1[0] - tv[0] * e1[2]; qv[2] = tv[0] * e1[1] - tv[1] * e1[0];
+        y = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
+        t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+        if (x < 0 || y < 0 || x + y > 1 || t < 0 || t > len) continue;
+        len = t; best = i;
+    }
+    return best;
+}
+
+/* what the box's own sides look like: the ground it's on, a passage's what's before it (made to repeat: a wall's picture often has
+ * signs in it), or else the wall. Its triangle, -1 none near */
+static int shape_look(int block, JSLook *l)
+{
+    const float a = G.sbx.yaw * 3.14159265f / 180, r[3] = { cosf(a), 0, -sinf(a) }, f[3] = { sinf(a), 0, cosf(a) }, down[3] = { 0, -1, 0 };
+    static const float high[5] = { 0.5f, 0.25f, 0.75f, 0.1f, 0.9f };
+    int t = -1, i, j, k, floor = 1;
+    memset(l, 0, sizeof *l);
+    for (i = 0; i < 30 && t < 0; i++) {
+        float p[3];
+        floor = i < 15;
+        for (k = 0; k < 3; k++) p[k] = G.sbx.at[k] + r[k] * ((float)(i / 5 % 3 == 2 ? -1 : i / 5 % 3) * 0.35f * G.sbx.w);
+        if (floor) { for (k = 0; k < 3; k++) p[k] += f[k] * (block ? high[i % 5] * G.sbx.d : -8 - 6.0f * (float)(i % 5)); p[1] += 8; t = shape_seen_at(p, down, 60); }
+        else { for (k = 0; k < 3; k++) p[k] -= f[k] * 12; p[1] += high[i % 5] * G.sbx.h; t = shape_seen_at(p, f, 40); }
+    }
+    if (t < 0) return -1;
+    {
+        const uint32_t *ix = G.s.ix + 3 * (size_t)t;
+        const float *p0 = G.s.p + 3 * (size_t)ix[0], *u0 = G.s.uv + 2 * (size_t)ix[0];
+        float e[2][2], w[2][2], det, up[3] = { 0, 1, 0 };
+        if (floor) memcpy(up, f, 12);
+        for (i = 0; i < 2; i++) {
+            const float *p = G.s.p + 3 * (size_t)ix[i + 1], *u = G.s.uv + 2 * (size_t)ix[i + 1];
+            e[i][0] = e[i][1] = 0;
+            for (k = 0; k < 3; k++) { e[i][0] += (p[k] - p0[k]) * r[k]; e[i][1] += (p[k] - p0[k]) * up[k]; }
+            for (j = 0; j < 2; j++) w[i][j] = u[j] - u0[j];
+        }
+        det = e[0][0] * e[1][1] - e[0][1] * e[1][0];
+        for (j = 0; j < 2; j++) {
+            l->uv0[j] = u0[j];
+            l->right[j] = fabsf(det) > 1e-3f ? (w[0][j] * e[1][1] - w[1][j] * e[0][1]) / det : j ? 0 : 1.0f / 64;
+            l->up[j] = fabsf(det) > 1e-3f ? (w[1][j] * e[0][0] - w[0][j] * e[1][0]) / det : j ? -1.0f / 64 : 0;
+        }
+        l->group = G.s.tgroup[t];
+    }
+    return t;
+}
+
+static uint8_t *shape_read(const char *file, size_t *n)
+{
+    char p[2048];
+    pjoin(p, G.dir, file);
+    return (uint8_t *)read_file(p, n);
+}
+
+/* one file of a change: written, what it was kept in w. 0, -1 */
+static int shape_write(ShapeWas *w, const char *file, uint8_t *was, size_t wasn, const uint8_t *now, size_t n)
+{
+    ShapeFile *f = &w->f[w->n];
+    if (now && n == wasn && !memcmp(was, now, n)) { free(was); return 0; }
+    if (!now || w->n >= 66 || !s_saver) { free(was); return -1; }
+    snprintf(f->file, sizeof f->file, "%s", file);
+    f->d = was; f->n = wasn;
+    w->n++;
+    return s_saver(file, now, n, s_saver_u) ? -1 : 0;
+}
+static int shape_back(ShapeWas *w)
+{
+    int i, bad = 0;
+    for (i = w->n - 1; i >= 0; i--) bad |= s_saver(w->f[i].file, w->f[i].d, w->f[i].n, s_saver_u);
+    shape_free(w);
+    return bad;
+}
+
+enum { SH_DELETE, SH_MOVE, SH_BOX };
+static int shape_do(int what, int sides, char *msg, size_t msgn)
+{
+    char err[300] = "";
+    JSBin b;
+    ShapeWas w;
+    size_t n = 0, wn = 0;
+    uint8_t *was, *now = NULL;
+    int r = -1, i, t, bare = 0;
+    memset(&w, 0, sizeof w);
+    if (!G.shape || !G.ed_ok || !s_saver || ((G.dirty || G.gdirty) && save_all(msg, msgn))) return -1;
+    if (!(was = shape_read(G.s.binfile, &n)) || jsb_parse(was, n, &b, err, sizeof err)) { free(was); snprintf(msg, msgn, "%s can't be read. %s", G.s.binfile, err); return -1; }
+    if (what == SH_DELETE && G.nspick) {
+        JSFace *f = (JSFace *)malloc(sizeof *f * (size_t)G.nspick);
+        int nf = 0;
+        for (i = 0; f && i < G.s.nct; i++) if (G.spick[i] && G.ctm && G.ctm[i] >= 0) { f[nf].model = G.ctm[i]; f[nf++].tri = G.s.ctsi[i]; }
+        r = f && !jsh_delete(&b, f, nf) ? nf : -1;
+        free(f);
+    } else if (what == SH_MOVE && G.scor) r = jsh_move(&b, G.sfrom, G.sto);
+    else if (what == SH_BOX && G.sbox) {
+        r = jsh_box(&b, &G.sbx, sides, G.slike);
+        if (r >= 0 && sides != JSH_BLOCK) { i = jsh_area(&b, &G.sbx); r = i < 0 ? -1 : r + i; }
+    }
+    if (r > 0) now = jsb_write(&b, 0, &wn);
+    jsb_free(&b);
+    if (now) {                                  /* read back and written again: its lists in the order of the models, as the game's */
+        uint8_t *first = now;
+        now = jsb_parse(first, wn, &b, err, sizeof err) ? NULL : jsb_write(&b, 0, &wn);
+        if (now) jsb_free(&b);
+        free(first);
+    }
+    if (r <= 0) {
+        free(was);
+        snprintf(msg, msgn, r ? "It couldn't be done: no memory, or no room left in the stage." : "Nothing there to change.");
+        if (what != SH_BOX || r) return -1;
+    } else r = shape_write(&w, G.s.binfile, was, n, now, wn);
+    free(now);
+    if (!r && what == SH_BOX && G.sseen) {
+        JSLook look;
+        t = sides ? shape_look(sides == JSH_BLOCK, &look) : -1;
+        bare = sides && t < 0;
+        for (i = 0; i < 64 && i < G.s.ndat && !r; i++) {
+            JSDat d;
+            int m = -1, k, c;
+            if (!G.s.datfile[i][0] || !(was = shape_read(G.s.datfile[i], &n))) continue;
+            if (jsd_parse(was, n, &d, err, sizeof err)) { free(was); r = -1; break; }
+            for (k = 0; t >= 0 && k < G.s.nmodel; k++) if (G.s.models[k].dat == i && t >= G.s.models[k].t0 && t < G.s.models[k].t0 + G.s.models[k].nt) m = k;
+            if (m >= 0) {                       /* its corner's bytes, from the file */
+                const JSModel *md = &G.s.models[m];
+                const uint8_t *D = was + md->doff, *mh = D + 16 + jmf_u32(D + 16);
+                const uint32_t vs = jmf_u32(mh + 12);
+                const size_t at = (size_t)(D + 16 - was) + jmf_u32(mh) + (size_t)(G.s.ix[3 * (size_t)t] - (uint32_t)md->v0) * vs;
+                look.model = md->id;
+                if (vs > 64 || at + vs > n) m = -1; else memcpy(look.vert, was + at, vs);
+            }
+            c = jsh_seen(&d, &G.sbx, sides, m >= 0 ? &look : NULL);
+            now = c > 0 ? jsd_write(&d, &wn) : NULL;
+            jsd_free(&d);
+            if (c < 0) { free(was); r = -1; }
+            else if (!c) free(was);
+            else r = shape_write(&w, G.s.datfile[i], was, n, now, wn);
+            free(now);
+        }
+    }
+    if (r < 0) { shape_back(&w); snprintf(msg, msgn, "It couldn't be done: the stage's files are as they were. %s", err); return -1; }
+    if (!w.n) return 0;
+    if (s_nswas == SHAPE_UNDO) { shape_free(&s_swas[0]); memmove(&s_swas[0], &s_swas[1], sizeof s_swas[0] * (SHAPE_UNDO - 1)); s_nswas--; }
+    s_swas[s_nswas++] = w;
+    if (stage_again(msg, msgn)) return -1;
+    snprintf(msg, msgn, "%s, and saved. Undo (Ctrl+Z) puts it back.%s", what == SH_DELETE ? "Deleted" : what == SH_MOVE ? "Moved" : sides == JSH_BLOCK ? "The block is there" : "Cut out",
+             bare ? " Nothing seen was near to take a look from: its sides are there, but not seen." : "");
+    return 0;
+}
+
+static int shape_undo(void)
+{
+    static char m[300];
+    int bad;
+    if (!s_nswas || !s_saver) return 0;
+    if (G.dirty || G.gdirty) save_all(m, sizeof m);         /* what was undone after it */
+    bad = shape_back(&s_swas[--s_nswas]);
+    return !stage_again(m, sizeof m) && !bad;
+}
+
+/* the picked corner under the mouse, within 9 pixels. 1 found */
+static int shape_corner_at(float mx, float my, float out[3])
+{
+    float p[SHAPE_CORNERS][3], x, y, bd = 81;
+    int i, hit = 0;
+    const int n = G.sbox ? 0 : shape_corners(p, SHAPE_CORNERS);
+    for (i = 0; i < n; i++)
+        if (!ed_screen(p[i], &x, &y) && (x - mx) * (x - mx) + (y - my) * (y - my) < bd) { bd = (x - mx) * (x - mx) + (y - my) * (y - my); memcpy(out, p[i], 12); hit = 1; }
+    return hit;
+}
+
+static void shape_faces(const float d[3], float n[3])       /* the surface under the mouse's way, on the side it's seen from */
+{
+    int k;
+    ct_normal((int)(G.hover & 0x0FFFFFFFu), n);
+    if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0) for (k = 0; k < 3; k++) n[k] = -n[k];
+}
+
+static void shape_click(float mx, float my, int more, char *msg, size_t msgn)
+{
+    const float *v[3];
+    float d[3], at[3];
+    if (G.bgrab) { G.bgrab = 0; G.need = 1; return; }
+    if (G.sgrab) { G.sgrab = 0; shape_do(SH_MOVE, 0, msg, msgn); return; }
+    if (!more && shape_corner_at(mx, my, at)) { G.scor = 1; memcpy(G.sfrom, at, 12); memcpy(G.sto, at, 12); G.need = 1; return; }
+    if (G.sbox || (G.hover >> 28) != ID_COLL || surf_hit(mx, my, at, v, d)) return;
+    memcpy(G.shit, at, 12);
+    shape_faces(d, G.snrm);
+    shape_pick((int)(G.hover & 0x0FFFFFFFu), more);
+}
+
+static void shape_follow(float mx, float my)    /* what's being moved, to the mouse */
+{
+    const float *v[3];
+    float d[3], at[3], n[3];
+    if (G.sgrab) {
+        if (!ed_ray_y(mx, my, G.sto[1], at) && hypotf(at[0] - G.sto[0], at[2] - G.sto[2]) > 0.01f) { G.sto[0] = at[0]; G.sto[2] = at[2]; G.need = 1; }
+    } else if (G.bgrab && (G.hover >> 28) == ID_COLL && !surf_hit(mx, my, at, v, d)) {
+        shape_faces(d, n);
+        if (fabsf(at[0] - G.shit[0]) + fabsf(at[1] - G.shit[1]) + fabsf(at[2] - G.shit[2]) < 0.05f) return;
+        memcpy(G.shit, at, 12);
+        G.slike = G.ctm ? G.ctm[G.hover & 0x0FFFFFFFu] : G.slike;
+        shape_box_at(at, n);
+    }
+}
+
+static int shape_escape(void)                   /* one step back; 0 there's none */
+{
+    if (G.bgrab) G.bgrab = 0;
+    else if (G.sbox) G.sbox = 0;
+    else if (G.sgrab) { G.sgrab = 0; memcpy(G.sto, G.sfrom, 12); }
+    else if (G.scor) G.scor = 0;
+    else if (G.nspick) shape_clear();
+    else return 0;
+    G.need = 1;
+    return 1;
+}
+
+static void shape_draw(const float f[3], const float r[3], const float u[3], int thick)
+{
+    float p[SHAPE_CORNERS][3], v[8][3];
+    int i, k, n;
+    if (G.sbox) {
+        jsh_corners(&G.sbx, v);
+        s_line_over = 1;                        /* it's mostly in a wall */
+        box3(v, f, r, u, 255, 150, 30);
+        line3(v[0], v[3], f, r, u, 255, 230, 40, thick); line3(v[1], v[2], f, r, u, 255, 230, 40, thick);      /* its front */
+        for (i = 0; i < 4; i++) { static const uint8_t e[4][2] = { { 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 } }; line3(v[e[i][0]], v[e[i][1]], f, r, u, 255, 230, 40, thick + 1); }
+        s_line_over = 0;
+        return;
+    }
+    n = shape_corners(p, SHAPE_CORNERS);
+    for (i = 0; i < n; i++) diamond(p[i], 2.0f, f, r, u, G.scor && !memcmp(p[i], G.sfrom, 12) ? s_yellow : s_white);
+    for (i = 0; G.scor && memcmp(G.sfrom, G.sto, 12) && i < G.s.nct; i++)      /* its faces as they'd be */
+        for (k = 0; k < 3; k++) {
+            const float *a = G.s.cp + (size_t)G.s.cix[3 * i + k] * 3;
+            int j;
+            if (fabsf(a[0] - G.sfrom[0]) + fabsf(a[1] - G.sfrom[1]) + fabsf(a[2] - G.sfrom[2]) > 0.03f) continue;
+            for (j = 1; j < 3; j++) line3(G.sto, G.s.cp + (size_t)G.s.cix[3 * i + (k + j) % 3] * 3, f, r, u, 255, 230, 40, thick);
+        }
+}
+
 /* mission k of the stage's, by name */
 static const char *mis_label(int k, char *out, size_t n)
 {
@@ -4941,6 +5323,17 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (sscanf(tok, "del %d", &k) == 1 && k >= 0 && k < G.s.nprop) ed_delete(k);
         else if (sscanf(tok, "copy %d", &k) == 1 && k >= 0 && k < G.s.nprop) ed_copy(k);
         else if (!strncmp(tok, "undo", 4)) ed_undo();
+        else if (!strncmp(tok, "hon", 3)) shape_set(1, msg, msgn);      /* m60 */
+        else if (sscanf(tok, "hpick %d %d %d", &k, &j, &G.bhow) == 3 && k >= 0 && k < G.s.nct) { G.bat = -1; shape_pick(k, j); printf("picked %d\n", G.nspick); }
+        else if (!strncmp(tok, "hdel", 4)) shape_do(SH_DELETE, 0, msg, msgn);
+        else if (sscanf(tok, "hcor %d %f %f %f", &k, &a, &b2, &c) == 4) {
+            float p[SHAPE_CORNERS][3];
+            const int n = shape_corners(p, SHAPE_CORNERS);
+            if (k < n) { G.scor = 1; memcpy(G.sfrom, p[k], 12); G.sto[0] = p[k][0] + a; G.sto[1] = p[k][1] + b2; G.sto[2] = p[k][2] + c; shape_do(SH_MOVE, 0, msg, msgn); }
+        } else if (!strncmp(tok, "hbox ", 5)) {
+            JSBox *x = &G.sbx;
+            G.sbox = sscanf(tok, "hbox %f %f %f %f %f %f %f %d", &x->at[0], &x->at[1], &x->at[2], &x->yaw, &x->w, &x->h, &x->d, &G.slike) == 8;
+        } else if (sscanf(tok, "hcut %d %d", &k, &j) == 2) { G.sseen = j; shape_do(SH_BOX, k, msg, msgn); }
         else if (!strncmp(tok, "save", 4)) save_all(msg, msgn);
         else if (sscanf(tok, "graf %d", &k) == 1) { G.showgraf = 1; if (s3d_set_mission(k)) printf("no mission %d here\n", k); }   /* (tests) m42, m43 */
         else if (sscanf(tok, "gsel %d", &k) == 1) G.gsel = k;
@@ -5302,7 +5695,7 @@ static void hover_text(char *out, size_t n)
         }
         snprintf(out, n, "Collision: %s (flags %u)", jst_surf[s].name, G.s.csurf[i]);
         if (kind >= 0) snprintf(out + strlen(out), n - strlen(out), ", ground kind %d", kind);
-        if (G.brush && (kind = brush_changes()) > 0) snprintf(out + strlen(out), n - strlen(out), ".   A click makes %d face%s %s", kind, kind == 1 ? "" : "s", jst_surf[G.btype].name);
+        if (G.brush && !G.shape && (kind = brush_changes()) > 0) snprintf(out + strlen(out), n - strlen(out), ".   A click makes %d face%s %s", kind, kind == 1 ? "" : "s", jst_surf[G.btype].name);
     } else if ((l == ID_STAGE || l == ID_SEE || l == ID_PROP) && (int)i < G.s.nt) {
         int t = G.s.ttex[i];
         const char *what = l == ID_STAGE ? "Stage model" : l == ID_SEE ? "Stage model (see-through)" : "Prop";
@@ -5779,6 +6172,68 @@ static void brush_panel(struct nk_context *ctx, float row)
     if (how != G.bhow) { G.bhow = how; G.bat = -1; G.need = 1; }
 }
 
+/* m60 */
+static void shape_panel(struct nk_context *ctx, float row, char *msg, size_t msgn)
+{
+    static const char *hows[3] = { "One face", "The surface round it", "All joined to it" };
+    static const char *ins[3] = { "Closed, with floor and walls", "Open, with floor and walls", "Only the hole" };
+    static const int sides[3] = { JSH_CLOSED, JSH_OPEN, JSH_NONE };
+    const struct nk_color dim = nk_rgb(150, 150, 160);
+    int how, k;
+    nk_layout_row_dynamic(ctx, row - 8, 1);
+    if (G.sbox) {
+        JSBox *x = &G.sbx, was = *x;
+        nk_label(ctx, "A box", NK_TEXT_LEFT);
+        nk_layout_row_dynamic(ctx, row - 6, 2);
+        nk_property_float(ctx, "#Wide:", 4, &x->w, 4000, 5, 1);
+        nk_property_float(ctx, "#High:", 4, &x->h, 4000, 5, 1);
+        nk_property_float(ctx, "#Deep:", 4, &x->d, 4000, 5, 1);
+        nk_property_float(ctx, "#Turn:", -360, &x->yaw, 360, 5, 0.5f);
+        nk_property_float(ctx, "#X:", -100000, &x->at[0], 100000, 1, 0.5f);
+        nk_property_float(ctx, "#Z:", -100000, &x->at[2], 100000, 1, 0.5f);
+        nk_property_float(ctx, "#Foot:", -100000, &x->at[1], 100000, 1, 0.5f);
+        if (memcmp(&was, x, sizeof was)) G.need = 1;
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (btn_on(ctx, G.bgrab ? "Click to drop it" : "Move (G)", G.bgrab)) G.bgrab = !G.bgrab;
+        check(ctx, "What's seen too", &G.sseen);
+        nk_layout_row_dynamic(ctx, row - 8, 1);
+        nk_label_colored(ctx, "Cut out, what's behind it:", NK_TEXT_LEFT, dim);
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        G.sin = nk_combo(ctx, ins, 3, G.sin, (int)row - 6, nk_vec2(280, 140));
+        nk_layout_row_dynamic(ctx, row - 4, 2);
+        if (nk_button_label(ctx, "Cut it out")) { shape_do(SH_BOX, sides[G.sin], msg, msgn); return; }
+        if (nk_button_label(ctx, "Make it solid")) { shape_do(SH_BOX, JSH_BLOCK, msg, msgn); return; }
+        nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (nk_button_label(ctx, "Cancel (Esc)")) shape_escape();
+        return;
+    }
+    nk_label_colored(ctx, "A click takes:", NK_TEXT_LEFT, dim);
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    how = nk_combo(ctx, hows, 3, G.bhow, (int)row - 6, nk_vec2(260, 140));
+    if (how != G.bhow) { G.bhow = how; G.bat = -1; G.need = 1; }
+    nk_layout_row_dynamic(ctx, row - 8, 1);
+    if (!G.nspick) { nk_label_colored(ctx, "Click a face; Shift+click for more", NK_TEXT_LEFT, dim); return; }
+    nk_labelf(ctx, NK_TEXT_LEFT, "%d face%s picked", G.nspick, G.nspick == 1 ? "" : "s");
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (nk_button_label(ctx, "Delete (Del)")) { shape_do(SH_DELETE, 0, msg, msgn); return; }
+    if (nk_button_label(ctx, "Deselect (Esc)")) { shape_clear(); return; }
+    nk_layout_row_dynamic(ctx, row - 4, 1);
+    if (nk_button_label(ctx, "A box here, to cut or fill")) { shape_box_new(); return; }
+    nk_layout_row_dynamic(ctx, row - 8, 1);
+    if (!G.scor) { nk_label_colored(ctx, "Click a corner to move it", NK_TEXT_LEFT, dim); return; }
+    nk_label(ctx, "The corner", NK_TEXT_LEFT);
+    {
+        static const char *nm[3] = { "#X:", "#Y:", "#Z:" };
+        const float was[3] = { G.sto[0], G.sto[1], G.sto[2] };
+        nk_layout_row_dynamic(ctx, row - 6, 3);
+        for (k = 0; k < 3; k++) nk_property_float(ctx, nm[k], -100000, &G.sto[k], 100000, 1, 0.5f);
+        if (memcmp(was, G.sto, 12)) G.need = 1;
+    }
+    nk_layout_row_dynamic(ctx, row - 4, 2);
+    if (btn_on(ctx, G.sgrab ? "Click to drop it" : "Move (G)", G.sgrab)) G.sgrab = !G.sgrab;
+    if (nk_button_label(ctx, "Put it there") && memcmp(G.sfrom, G.sto, 12)) shape_do(SH_MOVE, 0, msg, msgn);
+}
+
 /* m34: the picked rail: what it is, its point, deleting */
 static void rail_panel(struct nk_context *ctx, float row)
 {
@@ -5853,6 +6308,7 @@ static void shortcuts_window(struct nk_context *ctx, float x, float y, float hgt
         { "Esc", "Finish and stop drawing" },
         { "#Surfaces", "" },
         { "F", "Start or stop painting surface types" },
+        { "H", "Start or stop changing the collision's shape" },
         { "Click", "Paint what is white" },
         { "Alt+click", "Take the type under the mouse" },
         { "Esc", "Stop painting" },
@@ -5938,10 +6394,11 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
 
         /* the tools */
         if (G.s.has_bin && G.ed_ok) {
-            nk_layout_row_dynamic(ctx, row, 3);
-            if (btn_on(ctx, "Select", !G.draw && !G.brush)) { if (G.draw) { draw_finish(); G.draw = 0; G.need = 1; } if (G.brush) brush_set(0); }
-            if (btn_on(ctx, "Paint (F)", G.brush) && !G.brush) brush_set(1);
-            if (btn_on(ctx, "Rail (R)", G.draw) && !G.draw) { if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; G.need = 1; }
+            nk_layout_row_dynamic(ctx, row - 2, 2);
+            if (btn_on(ctx, "Select", !G.draw && !G.brush)) { shape_set(0, msg, msgn); if (G.draw) { draw_finish(); G.draw = 0; G.need = 1; } if (G.brush) brush_set(0); }
+            if (btn_on(ctx, "Paint (F)", G.brush && !G.shape) && (!G.brush || G.shape)) { shape_set(0, msg, msgn); brush_set(1); }
+            if (btn_on(ctx, "Rail (R)", G.draw) && !G.draw) { shape_set(0, msg, msgn); if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; G.need = 1; }
+            if (btn_on(ctx, "Shape (H)", G.shape)) shape_set(1, msg, msgn);     /* m60 */
         } else {
             nk_layout_row_dynamic(ctx, row - 10, 1);
             nk_label_colored(ctx, G.s.has_bin ? "Viewing only: this stage can't be edited" : "Viewing only", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
@@ -5955,7 +6412,8 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
             if (nk_button_label(ctx, "Finish rail")) draw_finish();
         }
         if (rail_editable(G.rsel) && !G.draw) rail_panel(ctx, row);   /* m34 */
-        if (G.brush) brush_panel(ctx, row);             /* m38 */
+        if (G.shape) shape_panel(ctx, row, msg, msgn);  /* m60 */
+        else if (G.brush) brush_panel(ctx, row);        /* m38 */
 
         if (graf_on() && G.gsel >= 0 && G.gsel < G.graf.ntag) {   /* m42 */
             const int nm = jg_here(&G.graf, -1, G.gsel), g = G.gsel;
@@ -6107,7 +6565,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         /* undo and save */
         if (G.s.has_bin && G.ed_ok) {
             nk_layout_row_dynamic(ctx, row, 2);
-            if (nk_button_label(ctx, G.nundo ? "Undo (Ctrl+Z)" : "Nothing to undo")) ed_undo();
+            if (nk_button_label(ctx, G.nundo || s_nswas ? "Undo (Ctrl+Z)" : "Nothing to undo")) ed_undo();
             if (btn_on(ctx, G.dirty || G.gdirty ? "Save (Ctrl+S)" : "Saved", G.dirty || G.gdirty) && (G.dirty || G.gdirty)) save_all(msg, msgn);
         }
 
@@ -6387,10 +6845,11 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
 #define KEYHIT(sc) (ks[sc] && !G.kprev[sc])
                 if (KEYHIT(SDL_SCANCODE_F1)) G.help = !G.help;   /* m29t */
                 if (ctrl && KEYHIT(SDL_SCANCODE_S) && (G.dirty || G.gdirty) && G.ed_ok) save_all(msg, msgn);
-                if (!ctrl && KEYHIT(SDL_SCANCODE_F) && G.ed_ok && G.s.has_bin) brush_set(!G.brush);   /* m38 */
+                if (!ctrl && KEYHIT(SDL_SCANCODE_F) && G.ed_ok && G.s.has_bin) { const int on = !G.brush || G.shape; shape_set(0, msg, msgn); brush_set(on); }   /* m38 */
+                if (!ctrl && KEYHIT(SDL_SCANCODE_H) && G.ed_ok && G.s.has_bin) shape_set(!G.shape, msg, msgn);       /* m60 */
                 if (!ctrl && KEYHIT(SDL_SCANCODE_R) && G.ed_ok && G.s.has_bin) {   /* m29j: the grind tool on, or off (the rail so far kept) */
                     if (G.draw) { draw_finish(); G.draw = 0; }
-                    else { if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; }
+                    else { shape_set(0, msg, msgn); if (G.brush) brush_set(0); G.draw = 1; G.dn = 0; G.sel = -1; pset_clear(); rail_pick(-1); G.grab = 0; }
                     G.need = 1;
                 }
                 if (G.draw) {
@@ -6474,6 +6933,19 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     if (KEYHIT(SDL_SCANCODE_RIGHTBRACKET)) graf_nudge(shift ? -90.0f : -15.0f, 0, msg, msgn);
                     if (!G.ggrab && up != 0) graf_nudge(0, up, msg, msgn);
                 }
+                if (G.shape) {                        /* m60 */
+                    if (!ctrl && KEYHIT(SDL_SCANCODE_G)) { if (G.sbox) G.bgrab = !G.bgrab; else if (G.scor) G.sgrab = !G.sgrab; }
+                    if (KEYHIT(SDL_SCANCODE_DELETE) && G.nspick && !G.sbox) shape_do(SH_DELETE, 0, msg, msgn);
+                    if (KEYHIT(SDL_SCANCODE_PAGEUP) || KEYHIT(SDL_SCANCODE_PAGEDOWN)) {
+                        const float by = (ks[SDL_SCANCODE_PAGEUP] ? 1.0f : -1.0f) * (shift ? 10.0f : 1.0f);
+                        if (G.sbox) G.sbx.at[1] += by; else if (G.scor) G.sto[1] += by;
+                        G.need = 1;
+                    }
+                    if (G.sbox && (KEYHIT(SDL_SCANCODE_LEFTBRACKET) || KEYHIT(SDL_SCANCODE_RIGHTBRACKET))) {
+                        G.sbx.yaw += (ks[SDL_SCANCODE_LEFTBRACKET] ? -1.0f : 1.0f) * (shift ? 90.0f : 15.0f);
+                        G.need = 1;
+                    }
+                }
                 if (sel_ok && !ctrl && KEYHIT(SDL_SCANCODE_G)) obj_grab();
                 if (sel_ok && KEYHIT(SDL_SCANCODE_DELETE)) obj_delete();
                 if (obj_ok() == 2 && !ctrl && KEYHIT(SDL_SCANCODE_I)) obj_add_inside();
@@ -6502,6 +6974,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                     else if (G.tsel >= 0) thing_pick(-1, -1);
                     else if (G.zgrab) zone_ungrab();
                     else if (G.zsel >= 0) zone_pick(-1);
+                    else if (G.shape) { if (!shape_escape()) shape_set(0, msg, msgn); }      /* m60 */
                     else if (G.brush) brush_set(0);
                     else if (G.rpt >= 0) G.rpt = -1;
                     else if (G.rsel >= 0) rail_pick(-1);
@@ -6521,6 +6994,10 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                         obj_set(cur, yy);
                     }
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) { obj_ungrab(); G.need = 1; }
+                }
+                if (G.sgrab || G.bgrab) {             /* m60 */
+                    if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) shape_escape();
+                    else if (!G.need && !G.moving) shape_follow(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y);
                 }
                 if (G.tgrab) {                        /* m57 */
                     if (nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT)) thing_ungrab();
@@ -6570,6 +7047,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
                             else draw_finish();       /* the same point twice: done, as SketchUp's double click */
                         }
                     }
+                    else if (G.shape) { if (!G.pmoved) shape_click(in->mouse.pos.x - b.x, in->mouse.pos.y - b.y, shift, msg, msgn); }        /* m60 */
                     else if (G.brush) {               /* m38 */
                         if (!G.pmoved && (G.hover >> 28) == ID_COLL) {
                             int t = (int)(G.hover & 0x0FFFFFFFu), s = jst_surf_index(G.s.csurf[t]);

@@ -13,7 +13,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, and draw new grind rails. Make a new stage, blank or a copy, and ways into it.
+- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and cut openings into walls. Make a new stage, blank or a copy, and ways into it.
 - **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
@@ -70,6 +70,16 @@ What a rail is:
 Some plain railings in the game are marked as half-pipe edges too; without a half-pipe beside them it does nothing.
 
 **Surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one face (a triangle). To paint more at once, set **A click takes** to the surface round it, up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
+
+**Shape.** What you skate on and bump into is its own set of faces, apart from what you see. **Shape** (H) shows them and changes them:
+
+- Click a face, Shift+click for more, or set **A click takes** to the surface round it. **Delete** (Del) takes them out: what's seen stays, and you go through it.
+- Click a corner of a picked face to move it: with G, Page Up and Page Down, or by typing its place and **Put it there**. Every face that meets there goes along. Only the collision moves.
+- **A box here** puts a box into the wall you clicked, or on the floor. Set its size, turn it with `[` and `]`, move it with G. **Cut it out** makes an opening of it, in what's seen too if that's ticked: **closed** (with a floor, walls, a ceiling and an end), **open** (without the end, to go right through) or **only the hole**. **Make it solid** makes a block of it. Its sides take the look of the ground there, or else of the wall.
+
+For a way to another stage: cut a closed opening into a wall, then in **Select** use **Add a way out** and move the line into it.
+
+These changes are saved at once, and can only start with everything else saved. **Undo** takes them back one by one, until you leave the stage. Rails, props and see-through shadows aren't cut.
 
 **Save** (Ctrl+S) writes the stage, **Undo** is Ctrl+Z. **Export as .obj** writes its models, collision and rails to `stage_exports`.
 
