@@ -62,7 +62,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m62"
+#define TOOL_VERSION "m63"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -2293,7 +2293,8 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
     }
     if (s_dropped) {
         size_t dl = strlen(s_dropped);
-        if (dl > 4 && (!SDL_strcasecmp(s_dropped + dl - 4, ".obj") || !SDL_strcasecmp(s_dropped + dl - 4, ".smd"))) {   /* m9, m12: a model, for the one shown */
+        if (dl > 4 && !SDL_strcasecmp(s_dropped + dl - 4, ".obj") && (ns_is_open() || (s_tab == CAT_STAGE && !s_stage_view && s_sel_file < 0))) ns_drop(s_dropped, s_msg, sizeof s_msg);      /* m63: a map */
+        else if (dl > 4 && (!SDL_strcasecmp(s_dropped + dl - 4, ".obj") || !SDL_strcasecmp(s_dropped + dl - 4, ".smd"))) {   /* m9, m12: a model, for the one shown */
             if (s_sel_file >= 0 && v3d_current()) import_model(ren, v3d_current(), s_dropped);
             else snprintf(s_msg, sizeof s_msg, "Pick the model in the 3D view first, then drop the .obj or .smd on the window.");
         } else if (dl > 4 && !SDL_strcasecmp(s_dropped + dl - 4, ".wav")) {   /* m7: a sound */
@@ -2866,8 +2867,8 @@ int main(int argc, char **argv)
             int f9, t9, b9;
             const NSGame g = ns_game();
             if (!tried++) {
-                if (sscanf(getenv("MT_NEW"), "%d %d %d", &f9, &t9, &b9) == 3) { f9 = ns_make(&g, f9, t9, b9, s_msg, sizeof s_msg); if (f9) stage_made(f9); }
-                else if (!strcmp(getenv("MT_NEW"), "open")) { s_tab = CAT_STAGE; ns_open(); }
+                if (sscanf(getenv("MT_NEW"), "%d %d %d", &f9, &t9, &b9) == 3) { if (getenv("MT_OBJ")) ns_drop(getenv("MT_OBJ"), s_msg, sizeof s_msg); f9 = ns_make(&g, f9, t9, b9, s_msg, sizeof s_msg); if (f9) stage_made(f9); }
+                else if (!strcmp(getenv("MT_NEW"), "open")) { s_tab = CAT_STAGE; if (getenv("MT_OBJ")) ns_drop(getenv("MT_OBJ"), s_msg, sizeof s_msg); else ns_open(); }
                 else ns_delete(&g, getenv("MT_NEW"), !strncmp(getenv("MT_NEW"), "Stg4", 4), s_msg, sizeof s_msg);
                 printf("%s\n", s_msg);
             }

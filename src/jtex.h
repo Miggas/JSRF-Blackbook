@@ -72,6 +72,9 @@ int jt_resize_raw(JFile *f, int k, int nw, int nh);
 /* m17: the biggest a graffiti may be made (4 times its original), 0 known */
 int jt_raw_max(const JFile *f, int k, int *mw, int *mh);
 
+/* m63: a texture's block for a stage's .dat, made from rgba (size x size, a power of two): DXT1, or DXT3 for one seen through. malloc'd, NULL no memory */
+uint8_t *jt_make(uint32_t id, const uint8_t *rgba, int size, int see, size_t *n);
+
 /* bytes of one level of w x h in fmt */
 size_t jt_level_size(int fmt, int w, int h);
 

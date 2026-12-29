@@ -686,7 +686,8 @@ bool launch(const char *exe, const char *cwd)
     return ok;
 }
 
-bool pick_folder(const char *start, char *out)
+/* m63: any one: a folder (pattern NULL), or a file */
+static bool pick_any(const char *title, const char *what, const char *pattern, const char *start, char *out)
 {
     IFileOpenDialog *d = NULL;
     IShellItem *it = NULL;
@@ -700,8 +701,11 @@ bool pick_folder(const char *start, char *out)
     }
     FILEOPENDIALOGOPTIONS o = 0;
     IFileOpenDialog_GetOptions(d, &o);
-    IFileOpenDialog_SetOptions(d, o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    IFileOpenDialog_SetTitle(d, L"Choose the game folder (with default.xbe)");
+    IFileOpenDialog_SetOptions(d, o | (pattern ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    wchar_t *wt = wide(title), *ww = pattern ? wide(what) : NULL, *wp = pattern ? wide(pattern) : NULL;
+    COMDLG_FILTERSPEC fs = { ww, wp };
+    IFileOpenDialog_SetTitle(d, wt);
+    if (pattern) IFileOpenDialog_SetFileTypes(d, 1, &fs);
     if (start && *start && is_dir(start)) {
         wchar_t *w = wide(start);
         IShellItem *sf = NULL;
@@ -721,8 +725,20 @@ bool pick_folder(const char *start, char *out)
         IShellItem_Release(it);
     }
     IFileOpenDialog_Release(d);
+    free(wt); free(ww); free(wp);
     if (SUCCEEDED(ci)) CoUninitialize();
     return ok;
+}
+
+bool pick_folder(const char *start, char *out) { return pick_any("Choose the game folder (with default.xbe)", NULL, NULL, start, out); }
+
+bool pick_file(const char *title, const char *what, const char *pattern, const char *start, char *out)
+{
+    char dir[LPATH];
+    size_t n;
+    snprintf(dir, sizeof dir, "%s", start ? start : "");
+    for (n = strlen(dir); n && dir[n - 1] != '/' && dir[n - 1] != '\\' && !is_dir(dir); n--) dir[n - 1] = 0;
+    return pick_any(title, what, pattern, dir, out);
 }
 
 void open_folder(const char *p)
@@ -820,6 +836,25 @@ bool pick_folder(const char *start, char *out)
     char d2[LPATH + 2];
     snprintf(d2, sizeof d2, "%s/", dir ? dir : "");
     const char *ze[] = { "zenity", "--file-selection", "--directory", "--title", title, "--filename", d2, NULL };
+    const char *const *tries[] = { kd, ze };
+    for (int i = 0; i < 2; i++) {
+        int r = run_capture(tries[i], NULL, out, LPATH);
+        if (r == 0 && out[0] == '/') return true;
+        if (r == 1 || (r == 0 && !out[0])) return false;   /* cancelled */
+    }
+    out[0] = 0;
+    return false;
+}
+
+bool pick_file(const char *title, const char *what, const char *pattern, const char *start, char *out)
+{
+    char from[LPATH], kf[256], zf[256];
+    snprintf(from, sizeof from, "%s", start && *start ? start : getenv("HOME") ? getenv("HOME") : "/");
+    if (is_dir(from) && from[strlen(from) - 1] != '/' && strlen(from) + 2 < sizeof from) strcat(from, "/");
+    snprintf(kf, sizeof kf, "%s (%s)", what, pattern);
+    snprintf(zf, sizeof zf, "%s | %s", what, pattern);
+    const char *kd[] = { "kdialog", "--title", title, "--getopenfilename", from, kf, NULL };
+    const char *ze[] = { "zenity", "--file-selection", "--title", title, "--filename", from, "--file-filter", zf, NULL };
     const char *const *tries[] = { kd, ze };
     for (int i = 0; i < 2; i++) {
         int r = run_capture(tries[i], NULL, out, LPATH);

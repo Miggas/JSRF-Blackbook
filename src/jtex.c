@@ -488,6 +488,28 @@ int jt_encode(JFile *f, const JTex *t, const uint8_t *rgba)
     return 0;
 }
 
+static void put32(uint8_t *b, uint32_t v);
+uint8_t *jt_make(uint32_t id, const uint8_t *rgba, int size, int see, size_t *n)
+{
+    JFile f;
+    JTex t;
+    uint8_t *b;
+    int s;
+    memset(&f, 0, sizeof f); memset(&t, 0, sizeof t);
+    t.fmt = see ? JT_DXT3 : JT_DXT1;
+    t.w = t.h = size;
+    for (s = size; s >= 4; s /= 2) t.levels++;          /* down to 4 x 4 */
+    t.data = 4 + 32; t.len = levels_size(t.fmt, size, size, t.levels);
+    *n = t.data + t.len;
+    if (!(b = (uint8_t *)calloc(1, *n))) return NULL;
+    put32(b, (uint32_t)(*n - 4)); put32(b + 4, id);
+    put32(b + 24, (uint32_t)size); b[28] = see ? 6 : 5; b[29] = 5;
+    put32(b + 32, (uint32_t)t.levels);
+    f.buf = b;
+    if (jt_encode(&f, &t, rgba)) { free(b); return NULL; }
+    return b;
+}
+
 /* ---- m2: a texture made bigger ---- */
 
 static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }

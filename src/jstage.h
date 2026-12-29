@@ -54,7 +54,7 @@ typedef struct {
     int removed;
 } JSProp;
 
-typedef struct { uint32_t id; int w, h; uint8_t *rgba; } JSTex;
+typedef struct { uint32_t id; int w, h; uint8_t *rgba; int holes; } JSTex;      /* m63: holes: on a stage model placed as see-through (type 3), a fence say */
 
 /* m29: a stage model (kinds 1, 2): where it is in its .dat file (the data D
  * at doff), its vertices and triangles in the stage */

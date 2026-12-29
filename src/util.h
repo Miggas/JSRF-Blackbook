@@ -75,6 +75,8 @@ bool  launch(const char *exe, const char *cwd);
 /* A folder chooser: the system's dialog on Windows, kdialog or zenity on
  * Linux. Starts in start (may be ""). False if cancelled or none works. */
 bool  pick_folder(const char *start, char *out);
+/* m63: a file chooser, the same way: title; what for ("3D model"); its pattern ("*.obj"). start: a file or folder to begin at, or "" */
+bool  pick_file(const char *title, const char *what, const char *pattern, const char *start, char *out);
 /* Opens a folder in the file manager. */
 void  open_folder(const char *p);
 int   cpu_count(void);

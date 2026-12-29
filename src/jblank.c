@@ -1,26 +1,15 @@
 /* m59: a blank stage: see jblank.h, and jstage.h and jsbuild.h for the files */
 #include "jblank.h"
+#include "jstgmake.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { uint8_t *b; size_t n, cap; int bad; } Buf;
-static size_t add(Buf *o, const void *d, size_t n)      /* n bytes more (0 if no d): where */
-{
-    if (o->n + n > o->cap) {
-        const size_t cap = 2 * (o->n + n) + 256;
-        uint8_t *nb = o->bad ? NULL : (uint8_t *)realloc(o->b, cap);
-        if (!nb) { o->bad = 1; return 0; }
-        o->b = nb; o->cap = cap;
-    }
-    if (d) memcpy(o->b + o->n, d, n); else memset(o->b + o->n, 0, n);
-    o->n += n;
-    return o->n - n;
-}
+#define add jm_add
+#define u32 jm_u32
+#define f32 jm_f32
+typedef JMBuf Buf;
 static void w32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }
-static void u32(Buf *o, uint32_t v) { uint8_t b[4]; w32(b, v); add(o, b, 4); }
-static void u16(Buf *o, uint32_t v) { const uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) }; add(o, b, 2); }
-static void f32(Buf *o, float f) { uint32_t v; memcpy(&v, &f, 4); u32(o, v); }
 
 /* ---- the shapes: flat sides of four corners ---- */
 
@@ -95,52 +84,26 @@ static void bounds(const Shape *s, float lo[3], float hi[3])
 
 /* ---- a stage model: a block of the .dat ---- */
 
-static void ball(Buf *o, const float lo[3], const float hi[3])
-{
-    float r = 0;
-    int k;
-    for (k = 0; k < 3; k++) { f32(o, (lo[k] + hi[k]) / 2); r += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4; }
-    f32(o, sqrtf(r));
-}
-
 static void model(Buf *o, int id, const Shape *s, const float light[3])
 {
-    enum { HEAD = 0x94, LOOK = 0x80, GROUP = 0xB4, BALL = 0xD4, VERT = 0xE4 };          /* from the model's nodes */
-    const size_t at = o->n;
-    float lo[3], hi[3];
-    int i, j, k;
-    bounds(s, lo, hi);
-    u32(o, 1); u32(o, (uint32_t)id); u32(o, 0); u32(o, 1); u32(o, 1); u32(o, s->tex);
-    u32(o, 0); u32(o, 1); u32(o, 0); u32(o, 0);
-    u32(o, HEAD); u32(o, LOOK); u32(o, 0); u32(o, 0);
-    ball(o, lo, hi);
-    add(o, NULL, 0x40 - 0x20);
-    for (k = 0; k < 3; k++) f32(o, 1);                          /* its size */
-    add(o, NULL, 0x6C - 0x4C);
-    u32(o, 1); u32(o, GROUP); u32(o, 1);
-    add(o, NULL, LOOK - 0x78);
-    u32(o, 0xFFFFFFFFu); u32(o, 0); u32(o, 0x00FFFFFFu); u32(o, 0); f32(o, 50);
-    u32(o, VERT); u32(o, 4 * (uint32_t)s->n); u32(o, 0x202); u32(o, 28); u32(o, VERT + 112 * (uint32_t)s->n); u32(o, 6 * (uint32_t)s->n); u32(o, 0);
-    add(o, NULL, GROUP - 0xB0);
-    u32(o, 2 * (uint32_t)s->n); add(o, NULL, 24); u32(o, BALL);
-    ball(o, lo, hi);
+    static JMVert v[4 * SIDES];
+    static uint16_t ix[6 * SIDES];
+    int i, j;
     for (i = 0; i < s->n; i++) {
-        float n[3], lit;
+        const uint16_t a = (uint16_t)(4 * i), t[6] = { a, (uint16_t)(a + 1), (uint16_t)(a + 2), a, (uint16_t)(a + 2), (uint16_t)(a + 3) };
+        float n[3];
         way(&s->s[i], n);
-        lit = 0.25f + 0.19f * (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]);    /* the second texture is how light it is, from 0 */
         for (j = 0; j < 4; j++) {
             const float *p = s->s[i].p[j];
-            for (k = 0; k < 3; k++) f32(o, p[k]);
-            if (fabsf(n[1]) > 0.5f) { f32(o, p[0] / 32); f32(o, p[2] / 32); }
-            else { f32(o, (fabsf(n[0]) > fabsf(n[2]) ? p[2] : p[0]) / 32); f32(o, -p[1] / 32); }
-            f32(o, lit); f32(o, 0);
+            JMVert *q = &v[4 * i + j];
+            memcpy(q->p, p, 12);
+            if (fabsf(n[1]) > 0.5f) { q->uv[0] = p[0] / 32; q->uv[1] = p[2] / 32; }
+            else { q->uv[0] = (fabsf(n[0]) > fabsf(n[2]) ? p[2] : p[0]) / 32; q->uv[1] = -p[1] / 32; }
+            q->lit = jm_lit(n, light);
         }
+        memcpy(ix + 6 * i, t, sizeof t);
     }
-    for (i = 0; i < s->n; i++) {
-        const uint32_t v = 4 * (uint32_t)i;
-        u16(o, v); u16(o, v + 1); u16(o, v + 2); u16(o, v); u16(o, v + 2); u16(o, v + 3);
-    }
-    if (!o->bad) w32(o->b + at + 8, (uint32_t)(o->n - at - 24));
+    jm_model(o, id, s->tex, v, 4 * s->n, ix, 2 * s->n);
 }
 
 /* a 256 x 256 DXT1 texture and its smaller levels: a colour, with a line of another round it and through its middle */
@@ -164,72 +127,29 @@ static void texture(Buf *o, uint32_t id, uint32_t col, uint32_t line, uint32_t t
 
 static int collide(JSBin *b, int at, const Shape *s)
 {
-    Buf v = { 0 }, t = { 0 }, h = { 0 };
-    float lo[3], hi[3];
-    int i, j, k, q;
-    bounds(s, lo, hi);
-    for (k = 0; k < 3; k++) f32(&h, lo[k]);
-    for (k = 0; k < 3; k++) f32(&h, hi[k]);
-    for (k = 0; k < 16; k++) f32(&h, k % 5 ? 0.0f : 1.0f);
+    float v[4 * SIDES][3];
+    JMTri t[2 * SIDES];
+    int i, q;
     for (i = 0; i < s->n; i++) {
-        for (j = 0; j < 4; j++) { for (k = 0; k < 3; k++) f32(&v, s->s[i].p[j][k]); u32(&v, 0); }
+        memcpy(v[4 * i], s->s[i].p, 48);
         for (q = 0; q < 2; q++) {
-            const int c[3] = { 0, 1 + q, 2 + q };
-            uint32_t fl = (uint32_t)s->s[i].surf;
-            for (k = 0; k < 3; k++) {           /* which corner is its least and its most, each way */
-                int mn = 0, mx = 0;
-                for (j = 1; j < 3; j++) {
-                    if (s->s[i].p[c[j]][k] < s->s[i].p[c[mn]][k]) mn = j;
-                    if (s->s[i].p[c[j]][k] > s->s[i].p[c[mx]][k]) mx = j;
-                }
-                fl |= (uint32_t)mn << (16 + 4 * k) | (uint32_t)mx << (18 + 4 * k);
-            }
-            u32(&t, (uint32_t)(4 * i) | (uint32_t)(4 * i + c[1]) << 10 | (uint32_t)(4 * i + c[2]) << 20);
-            u32(&t, fl);
+            JMTri *a = &t[2 * i + q];
+            a->c[0] = 4 * i; a->c[1] = 4 * i + 1 + q; a->c[2] = 4 * i + 2 + q; a->surf = (uint32_t)s->s[i].surf;
         }
     }
-    if (h.bad || v.bad || t.bad) { free(h.b); free(v.b); free(t.b); return -1; }
-    memcpy(b->cm[at].head, h.b, 88);
-    free(h.b);
-    b->cm[at].vset = b->cm[at].tset = at;
-    b->vs[at].p = v.b; b->vs[at].n = v.n;
-    b->ts[at].p = t.b; b->ts[at].n = t.n;
-    return 0;
+    return jm_collide(b, at, (const float (*)[3])v, 4 * s->n, t, 2 * s->n);
 }
 
 /* ---- all of it ---- */
-
-/* the box p (six points and the six ways out of it): is a place in it */
-static int inside(const uint8_t *r, const float at[3])
-{
-    float v[36];
-    int i;
-    memcpy(v, r, sizeof v);
-    for (i = 0; i < 6; i++)
-        if ((at[0] - v[3 * i]) * v[18 + 3 * i] + (at[1] - v[3 * i + 1]) * v[19 + 3 * i] + (at[2] - v[3 * i + 2]) * v[20 + 3 * i] > 0) return 0;
-    return 1;
-}
-
-static void whole(Buf *o)                       /* the same, round everything */
-{
-    static const float n[6][3] = { { 0, -1, 0 }, { 0, 0, -1 }, { 1, 0, 0 }, { 0, 0, 1 }, { -1, 0, 0 }, { 0, 1, 0 } };
-    const float w = 30000, d = -10000;
-    const float p[6][3] = { { -w, d, -w }, { w, d, -w }, { w, d, w }, { -w, d, w }, { -w, d, -w }, { -w, w, -w } };
-    int i, k;
-    for (i = 0; i < 6; i++) for (k = 0; k < 3; k++) f32(o, p[i][k]);
-    for (i = 0; i < 6; i++) for (k = 0; k < 3; k++) f32(o, n[i][k]);
-}
-
-static uint8_t *zeros(size_t n) { return (uint8_t *)calloc(1, n); }
 
 int jbl_make(const JSBin *like, const float at[3], uint8_t **bin, size_t *nbin, uint8_t **dat, size_t *ndat)
 {
     enum { N = 6 };
     Shape *s = (Shape *)calloc(N, sizeof *s);
     JSBin b;
-    Buf d = { 0 }, pl = { 0 }, port = { 0 };
-    float light[3] = { -0.4f, -0.7f, -0.6f };
-    int i, j, k, from = 0, bad = !s;
+    Buf d = { 0 }, pl = { 0 };
+    float light[3];
+    int i, j, k, from, bad = !s;
     memset(&b, 0, sizeof b);
     *bin = *dat = NULL;
     if (!s) return -1;
@@ -246,8 +166,7 @@ int jbl_make(const JSBin *like, const float at[3], uint8_t **bin, size_t *nbin, 
     s[0].tex = TEX_FLOOR;
     for (i = 1; i < N; i++) s[i].tex = TEX_BLOCK;
 
-    for (i = like->nva - 1; i >= 0; i--) if (inside(like->va[i].rec, at)) from = i;
-    if (like->nva) memcpy(light, like->va[from].rec + 160, 12);
+    from = jm_light(like, at, light);
 
     /* the .dat: the models, a 0, the textures, a 0 */
     for (i = 0; i < N; i++) model(&d, i, &s[i], light);
@@ -257,19 +176,9 @@ int jbl_make(const JSBin *like, const float at[3], uint8_t **bin, size_t *nbin, 
     u32(&d, 0);
 
     /* the .bin */
-    w32(b.head + 24, N);
-    for (i = 1; i < 33; i++) w32(b.head + 28 + 4 * i, 1);      /* one .dat, in every group's reckoning */
-    for (k = 0; k < 3; k++) b.padn[k] = -1;
-    b.chead.p = zeros(0x20); b.chead.n = 0x20;
-    b.ca = (JCArea *)calloc(1, sizeof *b.ca); b.cm = (JCModel *)calloc(N, sizeof *b.cm);
-    b.vs = (JBytes *)calloc(N, sizeof *b.vs); b.ts = (JBytes *)calloc(N, sizeof *b.ts);
-    b.pl = (JBytes *)calloc(1, sizeof *b.pl); b.va = (JVArea *)calloc(1, sizeof *b.va);
-    b.rid = 4; b.dw0 = 12;
-    for (i = 0; i < 1024; i++) b.slot[i] = -1;
-    if (!b.chead.p || !b.ca || !b.cm || !b.vs || !b.ts || !b.pl || !b.va) bad = 1;
+    if (jm_begin(&b, N, N, 1, 1)) bad = 1;
     else {
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-        b.nca = b.nva = 1; b.ncm = b.nvs = b.nts = N;
         for (i = 0; i < N; i++) {
             float a[3], z[3];
             if (collide(&b, i, &s[i])) bad = 1;
@@ -278,23 +187,11 @@ int jbl_make(const JSBin *like, const float at[3], uint8_t **bin, size_t *nbin, 
         }
         memcpy(b.ca[0].box, lo, 12); memcpy(b.ca[0].box + 12, hi, 12);
         b.ca[0].count = N;
-        for (i = 0; i < N; i++) {               /* each model is drawn, where it is */
-            for (k = 0; k < 16; k++) f32(&pl, k % 5 ? 0.0f : 1.0f);
-            u32(&pl, (uint32_t)i); u32(&pl, 0); u32(&pl, 1); u32(&pl, 0);
-        }
-        whole(&port);
-        if (pl.bad || port.bad || !(b.va[0].vis.p = zeros(4))) bad = 1;
-        else {
-            if (like->nva) memcpy(b.va[0].rec, like->va[from].rec, 340);
-            memcpy(b.va[0].rec, port.b, 144);
-            memset(b.va[0].rec + 240, 0, 32);
-            b.va[0].port.p = port.b; b.va[0].port.n = port.n; port.b = NULL;
-            b.va[0].vis.n = 4;
-            b.pl[0].p = pl.b; b.pl[0].n = pl.n; pl.b = NULL;
-        }
+        for (i = 0; i < N; i++) jm_place(&pl, i, 0);     /* each model is drawn, where it is */
+        if (jm_land(&b, like, from, &pl)) bad = 1;
     }
     if (!bad && !d.bad) { *bin = jsb_write(&b, 0, nbin); *dat = d.b; *ndat = d.n; d.b = NULL; }
-    free(d.b); free(pl.b); free(port.b); free(s);
+    free(d.b); free(pl.b); free(s);
     jsb_free(&b);
     if (*bin && *dat) return 0;
     free(*bin); free(*dat);

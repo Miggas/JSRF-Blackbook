@@ -17,9 +17,10 @@ int  jnm_can_empty(const uint8_t *b, size_t n); /* it has all an empty one needs
 /* its copy, for stage `stage` (11). The area's map isn't loaded with it: the game would look for the new stage's in it, past its
  * end, on the pause screen; without it, it draws none. 0, -1 */
 int  jnm_copy(JMFile *f, const uint8_t *b, size_t n, int stage);
-/* and emptied: nobody and nothing in it, everybody starts at `at` facing north, or comes in from the line, below the floor (y -200) is a fall-out
- * back there, and one trigger line, at `line` (four corners), leads to mission `back`, spawn `spawn` */
-int  jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int spawn);
+/* and emptied: nobody and nothing in it, but a way out to mission `back`, spawn `spawn`, with its spawns and camera; everybody starts
+ * at `at`, or comes in from the way out, and falling below `under` puts them back at `at` */
+typedef struct { float at[3], facing /* degrees */, line[12], in[3], to[3], out[3], under; uint8_t cam[204]; } JNMStart;
+int  jnm_empty(JMFile *f, const JNMStart *st, int back, int spawn);
 
 #define JNM_NO_PAINT 80         /* and its .dat, with none of the paint of the graffiti it had: as many bytes, the first four 0xFF, the rest 0 */
 

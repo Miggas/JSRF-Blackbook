@@ -13,7 +13,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
-- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and cut openings into walls. Make a new stage, blank or a copy, and ways into it.
+- **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and cut openings into walls. Make a new stage, blank, a copy, or from an .obj file, and ways into it.
 - **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story or in one mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
@@ -89,12 +89,27 @@ These changes are saved at once, and can only start with everything else saved. 
 
 - **Blank stage:** a floor with a box, a low box, a wall, a ramp and a quarter pipe on it, to copy, move and delete. Its sky, light and music are those of the stage and mission you pick. It has a mission with nothing in it: one way out that leads back to that mission, which you also come in by, and you're put back when you fall off.
 - **Copy one there is:** the whole stage, and one of its missions with all that's in it.
+- **From an .obj file:** a map made in Blender or any other 3D program: see below.
 
 **Its number** is one of those the game can load and has no stage for. The game picks a stage by its mission, so the new stage gets a mission too, in the same chapter as the one you picked. To get there, open a mission of that chapter, **Add a way out**, and choose the new stage's mission in **Leads to**. A way out never changes the chapter: choose the new stage from a mission of another chapter, and it gets a mission for that one too.
 
 A new stage has no map on the pause screen, which may show another place's name, and what's sprayed on two new stages can be mixed up in a saved game: the game keeps no place for them. Souls can't be added.
 
 **Delete this stage**, under **Files** in the stage's panel, removes it and its missions. The missions that lead there have to lead elsewhere, or be closed, first.
+
+### From an .obj file
+
+Choose the file, or drop it on the **Stages** list. The window says how big the map will be in the game: somebody there is 18 high. **Scale** starts at 10, for a map made in metres. In Blender, export with **Triangulated Mesh** or without, and with materials; its own axes (Y up) are right, and **Z is up in it** is for files that have it so. **Mirror it** and **Seen from both sides** are for maps that come out the wrong way round or full of holes.
+
+- **Textures** come from the .mtl file beside it (PNG, JPG, TGA, BMP), made square and up to the size you pick. One with transparent parts is seen through. A map can have 240, each used by any number of faces. A material without one gets its colour.
+- **Collision** is made from every face, by the way it faces: floor, wall or ceiling. A detailed map should have a simpler one of its own: in `name_collision.obj` beside `name.obj`, or as objects in the same file with `collision` in their name, along with `nocol` in the names of what's only seen. The game can stop where too many faces are close together, and you're told when it's far more than its own stages have.
+- **Names** of objects or materials say more: `halfpipe`, `wallride`, `stairs`, `ramp`, `untouchable`, and `surf_` with a number for a surface by its number.
+- **Rails** are lines (edges without faces), in the file or in `name_rails.obj`: metal, or `concrete` or `cable` by the object's name.
+- **The start** is where an object called `Spawn` is, or on a low floor near the middle with room round it. Everything else a mission has is added in the tool: it starts with one way out, back to the mission you picked.
+
+When you change the map in the other program, import it again and pick the same stage under **Its number**: the map is put in place of the old one, and its missions stay as they are. Changes made to the map in this tool are lost.
+
+**Export as .obj** writes a stage in the same way, so one of the game's can be taken out, changed and put back as a new one.
 
 ## Missions
 

@@ -441,6 +441,7 @@ int jst_load(const char *dir, const char *name, JStage *s, char *err, size_t err
             if (jt_decode(&f, &f.tex[j], px)) { free(px); continue; }
             s->tex = (JSTex *)realloc(s->tex, sizeof(JSTex) * (size_t)(s->ntex + 1));
             t = &s->tex[s->ntex++];
+            t->holes = 0;
             t->id = f.tex[j].id; t->w = f.tex[j].w; t->h = f.tex[j].h; t->rgba = px;
         }
         jf_free(&f);
@@ -488,6 +489,11 @@ int jst_load(const char *dir, const char *name, JStage *s, char *err, size_t err
                     if ((size_t)so + (size_t)(k + 1) * 80 > s2) break;
                     id = (int)u32(e + 64);
                     for (q = 0; q < nm && ms[q].id != id; q++) ;
+                    if (q < nm && ms[q].kind == 1 && u32(e + 68) == 3)          /* m63 */
+                        for (j = 0; j < s->nmodel; j++) if (s->models[j].id == id) {
+                            const int *tt = (const int *)b.ttex.p + s->models[j].t0, *te = tt + s->models[j].nt;
+                            for (; tt < te; tt++) if (*tt >= 0) s->tex[*tt].holes = 1;
+                        }
                     if (q == nm || ms[q].kind != 0) continue;   /* stage models are in place already */
                     for (j = 0; j < 3; j++) { r[j * 3] = f32(e + 16 * j); r[j * 3 + 1] = f32(e + 16 * j + 4); r[j * 3 + 2] = f32(e + 16 * j + 8); }
                     r[9] = f32(e + 48); r[10] = f32(e + 52); r[11] = f32(e + 56);
@@ -666,8 +672,8 @@ static void build_pieces(JStage *s)
     if (s->rsrc) for (i = 0; i < s->nrail; i++) s->rsrc[i] = -1;
     s->rstate = (uint8_t *)calloc((size_t)s->nrail + 1, 1);
     if (s->rp0 && s->rnrm0 && s->rpiece) {
-        memcpy(s->rp0, s->rp, sizeof(float) * 3 * (size_t)s->nrp);
-        memcpy(s->rnrm0, s->rnrm, sizeof(float) * 3 * (size_t)s->nrp);
+        if (s->nrp) memcpy(s->rp0, s->rp, sizeof(float) * 3 * (size_t)s->nrp);
+        if (s->nrp) memcpy(s->rnrm0, s->rnrm, sizeof(float) * 3 * (size_t)s->nrp);
         for (i = 0; i < s->nrail; i++) {
             float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, best = 1e38f;
             int q, j, bk = -1;
@@ -1050,6 +1056,7 @@ int jst_prop_of_tri(const JStage *s, int tri)
 
 /* ---- .obj export ---- */
 
+/* m63: turned from the game's space (left-handed) to that of other programs: z the other way, so signs don't read backwards */
 int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
 {
     char path[2048], tdir[2048], fn[300];
@@ -1080,9 +1087,9 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_visual.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { free(used); snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Blackbook: %s, the stage models and props as the game places them (%d vertices, %d triangles)\nmtllib %s_visual.mtl\n",
+    fprintf(f, "# JSRF Blackbook: %s, the stage models and props as the game places them (%d vertices, %d triangles), right-handed\nmtllib %s_visual.mtl\n",
             s->name, s->nv, s->nt, s->name);
-    for (i = 0; i < s->nv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->p[i * 3], s->p[i * 3 + 1], s->p[i * 3 + 2]);
+    for (i = 0; i < s->nv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->p[i * 3], s->p[i * 3 + 1], -s->p[i * 3 + 2]);
     for (i = 0; i < s->nv; i++) fprintf(f, "vt %.6f %.6f\n", s->uv[i * 2], 1.0f - s->uv[i * 2 + 1]);
     for (k = -1; k < s->ntex; k++) {
         static const char *kn[4] = { "stage", "see_through", "props", "shadows" };
@@ -1117,10 +1124,10 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     snprintf(fn, sizeof fn, "%s_collision.obj", s->name);
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { snprintf(err, errn, "Couldn't write %s.", path); return -1; }
-    fprintf(f, "# JSRF Blackbook: %s's collision (%d triangles); materials surf_<flags>: "
+    fprintf(f, "# JSRF Blackbook: %s's collision (%d triangles), right-handed; materials surf_<flags>: "
             "1 floor, 4 wall, 16 stairs, 32 billboard, 128 half-pipe, 256 ceiling, 512 untouchable, 8192 ramp\nmtllib %s_collision.mtl\n",
             s->name, s->nct, s->name);
-    for (i = 0; i < s->ncv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->cp[i * 3], s->cp[i * 3 + 1], s->cp[i * 3 + 2]);
+    for (i = 0; i < s->ncv; i++) fprintf(f, "v %.4f %.4f %.4f\n", s->cp[i * 3], s->cp[i * 3 + 1], -s->cp[i * 3 + 2]);
     for (k = 0; k < JST_NSURF; k++) {
         int any = 0;
         for (i = 0; i < s->nct; i++) {
@@ -1141,14 +1148,14 @@ int jst_write_obj(const JStage *s, const char *dir, char *err, size_t errn)
     pjoin(path, dir, fn);
     if (!(f = ufopen(path, "w"))) { snprintf(err, errn, "Couldn't write %s.", path); return -1; }
     for (k = 0, i = 0; k < s->nrail; k++) i += !jst_rail_gone(s, k);
-    fprintf(f, "# JSRF Blackbook: %s's grind rails (%d), a line each\n", s->name, i);
+    fprintf(f, "# JSRF Blackbook: %s's grind rails (%d), a line each, right-handed; the x number is what it is (its flags)\n", s->name, i);
     {
         int v = 1;                              /* the vertices are counted from 1 */
         for (k = 0; k < s->nrail; k++) {
             const float *q = s->rp + (size_t)s->rs[k] * 3;
             if (jst_rail_gone(s, k)) continue;
-            for (i = 0; i < s->rn[k]; i++) fprintf(f, "v %.4f %.4f %.4f\n", q[i * 3], q[i * 3 + 1], q[i * 3 + 2]);
-            fprintf(f, "o rail_%d\nl", k);
+            for (i = 0; i < s->rn[k]; i++) fprintf(f, "v %.4f %.4f %.4f\n", q[i * 3], q[i * 3 + 1], -q[i * 3 + 2]);
+            fprintf(f, "o rail_%d_x%x\nl", k, s->rflag ? (unsigned)s->rflag[k] : 0u);
             for (i = 0; i < s->rn[k]; i++) fprintf(f, " %d", v++);
             fprintf(f, "\n");
         }

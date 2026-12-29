@@ -92,13 +92,15 @@ int jnm_copy(JMFile *f, const uint8_t *b, size_t n, int stage)
 static void corners(uint8_t *q, const float line[12]) { int k; for (k = 0; k < 12; k++) { uint32_t v; memcpy(&v, &line[k], 4); w32(q + 4 * k, v); } }
 static void point(uint8_t *q, float x, float y, float z) { const float p[3] = { x, y, z }; int k; for (k = 0; k < 3; k++) { uint32_t v; memcpy(&v, &p[k], 4); w32(q + 4 * k, v); } }
 
-int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int spawn)
+static uint32_t turn(float deg) { return (uint32_t)(int32_t)lroundf(deg * 65536 / 360); }
+
+int jnm_empty(JMFile *f, const JNMStart *st, int back, int spawn)
 {
+    const float *at = st->at, *line = st->line;
     static const uint8_t lists[4] = { B_TAGS, B_CANS, B_CARS, B_CROWD }, puts[4] = { C_PUT_TAGS, C_PUT_CANS, C_PUT_CARS, C_PUT_CROWD };
     const uint32_t start = find_cmd(f->b, f->n, B_START, C_START_PLAYER), music = find_cmd(f->b, f->n, B_START, C_MUSIC);
     const uint32_t died = find_cmd(f->b, f->n, B_LISTEN, C_DIED), over = find_cmd(f->b, f->n, B_WAITED, C_OVER);
     uint32_t has[4] = { 0 }, o, s, l, w, q, one, walk;
-    const float mid[3] = { (line[0] + line[3]) / 2, line[7], (line[2] + line[5]) / 2 };
     int i, k, c, n = 0;
     if (!start || !died || !over) return -1;
 
@@ -106,11 +108,12 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     for (i = 0; i < c; i++) {
         uint8_t *r = f->b + o + SPAWN * i;
         const uint32_t kind = u32(r);
-        if (kind != 1) { point(r + 8, at[0], at[1], at[2]); w32(r + 20, 0); w32(r + 24, 0); w32(r + 28, 0); }
+        if (kind != 1) { point(r + 8, at[0], at[1], at[2]); w32(r + 20, 0); w32(r + 24, turn(st->facing)); w32(r + 28, 0); }
         if (kind) point(r + 32, at[0], at[1], at[2]);
         if (kind != 2) continue;                            /* on coming in: from the line that leads back */
-        point(r + 8, mid[0], line[7], mid[2] + 15);
-        point(r + 32, mid[0], line[7], mid[2] + 175);
+        point(r + 8, st->in[0], st->in[1], st->in[2]);
+        w32(r + 24, turn(atan2f(st->to[0] - st->in[0], st->to[2] - st->in[2]) * 180 / 3.14159265f));
+        point(r + 32, st->to[0], st->to[1], st->to[2]);
     }
     for (k = 0; k < 4; k++) {                               /* the lists more can be put in: kept, with none in them */
         c = list(f->b, f->n, lists[k], 8, &o);
@@ -134,7 +137,7 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     set_list(f, B_EXITS, o, 1);
     if (!(q = jmf_tail(f, LINE)) || !(o = jmf_tail(f, FALL))) return -1;
     {                                                       /* crossed going down */
-        static const float all[12] = { -20000, -200, -20000, 20000, -200, -20000, 20000, -200, 20000, -20000, -200, 20000 };
+        const float y = st->under, all[12] = { -20000, y, -20000, 20000, y, -20000, 20000, y, 20000, -20000, y, 20000 };
         corners(f->b + q, all);
     }
     w32(f->b + o, 2); w32(f->b + o + 4, q); w32(f->b + o + 8, 1);
@@ -156,15 +159,7 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     w32(f->b + w + CMD, one); w32(f->b + w + CMD + 4, 1);
     w32(f->b + w + CMD + 8, 0); w32(f->b + w + CMD + 12, 0);
     set_list(f, B_START, s, n); set_list(f, B_LISTEN, l, 2); set_list(f, B_DO, 0, 0); set_list(f, B_WAITED, w, 2);
-    {
-        const float in[3] = { mid[0], line[7], mid[2] + 15 }, to[3] = { mid[0], line[7], mid[2] + 175 }, out[3] = { mid[0], line[7], mid[2] - 90 };
-        const float cam[3] = { mid[0], line[7] + 30, mid[2] + 242 }, way[3] = { 0, 0, -1 };
-        JZBox b;
-        uint8_t raw[204];
-        jzone_exit(&b, mid, way, fabsf(line[3] - line[0]), 90, cam);
-        jzone_camera(raw, &b);
-        if (jnm_line_spawns(f, 0, in, to, out, raw) < 0) return -1;
-    }
+    if (jnm_line_spawns(f, 0, st->in, st->to, st->out, st->cam) < 0) return -1;
     return 0;
 }
 
