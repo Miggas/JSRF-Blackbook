@@ -1,5 +1,6 @@
 /* m59: a mission's file made into another: see jnewmis.h */
 #include "jnewmis.h"
+#include "jzones.h"
 #include <math.h>
 #include <string.h>
 
@@ -10,9 +11,9 @@ int jnm_in_custom(int stage) { return stage / 10 == 4 || stage % 10 > 5; }
 
 /* the header's blocks (offset, count), and its four lists of commands */
 #define AT(block) (52 + 8 * (block))
-enum { B_FILES = 0, B_SPAWNS = 1, B_TAGS = 2, B_LINES = 6, B_CANS = 10, B_CARS = 12, B_CROWD = 13, B_FALLS = 24, B_START = 40, B_LISTEN, B_DO, B_WAITED, B_EXITS };
-enum { CMD = 84, LINE = 48, EXIT = 68, FALL = 48, SPAWN = 44, FILES = 32 };
-enum { C_LINE_CROSSED = 1, C_DIED = 16, C_START_PLAYER = 72, C_PUT_LINE = 92, C_PUT_CANS = 94, C_PUT_CARS = 96, C_PUT_CROWD = 102, C_PUT_FALL = 108,
+enum { B_FILES = 0, B_SPAWNS = 1, B_TAGS = 2, B_LINES = 6, B_CANS = 10, B_CARS = 12, B_CROWD = 13, B_CAMERAS = 20, B_FALLS = 24, B_START = 40, B_LISTEN, B_DO, B_WAITED, B_EXITS };
+enum { CMD = 84, LINE = 48, EXIT = 68, FALL = 48, SPAWN = 44, FILES = 32, CAMERA = 204 };
+enum { C_LINE_CROSSED = 1, C_DIED = 16, C_START_PLAYER = 72, C_SKATE = 74, C_PUT_LINE = 92, C_PUT_CANS = 94, C_PUT_CARS = 96, C_PUT_CROWD = 102, C_PUT_CAMERA = 104, C_PUT_FALL = 108,
        C_PUT_TAGS = 132, C_MUSIC = 197, C_OVER = 228, C_LEAVE = 230, C_NONE = 0xFFFFFFFF };
 enum { X_FADE = 252 };                          /* a way out that fades and loads: 251 to 253 lead to a mission, and this is the game's for another stage */
 #define FLAGS 485                               /* the script's own flags the game's missions use: 0 to here */
@@ -97,6 +98,7 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     const uint32_t start = find_cmd(f->b, f->n, B_START, C_START_PLAYER), music = find_cmd(f->b, f->n, B_START, C_MUSIC);
     const uint32_t died = find_cmd(f->b, f->n, B_LISTEN, C_DIED), over = find_cmd(f->b, f->n, B_WAITED, C_OVER);
     uint32_t has[4] = { 0 }, o, s, l, w, q, one, walk;
+    const float mid[3] = { (line[0] + line[3]) / 2, line[7], (line[2] + line[5]) / 2 };
     int i, k, c, n = 0;
     if (!start || !died || !over) return -1;
 
@@ -105,7 +107,10 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
         uint8_t *r = f->b + o + SPAWN * i;
         const uint32_t kind = u32(r);
         if (kind != 1) { point(r + 8, at[0], at[1], at[2]); w32(r + 20, 0); w32(r + 24, 0); w32(r + 28, 0); }
-        if (kind) point(r + 32, at[0], at[1], at[2] + (kind == 2 ? 50.0f : 0));
+        if (kind) point(r + 32, at[0], at[1], at[2]);
+        if (kind != 2) continue;                            /* on coming in: from the line that leads back */
+        point(r + 8, mid[0], line[7], mid[2] + 15);
+        point(r + 32, mid[0], line[7], mid[2] + 175);
     }
     for (k = 0; k < 4; k++) {                               /* the lists more can be put in: kept, with none in them */
         c = list(f->b, f->n, lists[k], 8, &o);
@@ -151,6 +156,15 @@ int jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int 
     w32(f->b + w + CMD, one); w32(f->b + w + CMD + 4, 1);
     w32(f->b + w + CMD + 8, 0); w32(f->b + w + CMD + 12, 0);
     set_list(f, B_START, s, n); set_list(f, B_LISTEN, l, 2); set_list(f, B_DO, 0, 0); set_list(f, B_WAITED, w, 2);
+    {
+        const float in[3] = { mid[0], line[7], mid[2] + 15 }, to[3] = { mid[0], line[7], mid[2] + 175 }, out[3] = { mid[0], line[7], mid[2] - 90 };
+        const float cam[3] = { mid[0], line[7] + 30, mid[2] + 242 }, way[3] = { 0, 0, -1 };
+        JZBox b;
+        uint8_t raw[204];
+        jzone_exit(&b, mid, way, fabsf(line[3] - line[0]), 90, cam);
+        jzone_camera(raw, &b);
+        if (jnm_line_spawns(f, 0, in, to, out, raw) < 0) return -1;
+    }
     return 0;
 }
 
@@ -238,6 +252,67 @@ static int is_set(const JMFile *f, uint32_t flag)
     return 0;
 }
 
+/* the flag line i sets that something leaves by (as the script has it), 0 none */
+static uint32_t way_flag(const JMFile *f, int i)
+{
+    uint32_t o, w, j;
+    const int c = list(f->b, f->n, B_LISTEN, CMD, &o), nw = list(f->b, f->n, B_WAITED, CMD, &w);
+    int k, q;
+    for (k = 0; k < c; k++) {
+        const uint8_t *r = f->b + o + CMD * k;
+        const uint32_t p = u32(r + 8), m = u32(r + 12);
+        if (u32(r + 16) != C_LINE_CROSSED || u32(r + 28) != (uint32_t)i || !p || m > 1000 || (size_t)p + 4 * m > f->n) continue;
+        for (j = 0; j < m; j++) {
+            const uint32_t v = u32(f->b + p + 4 * j);
+            if (!(v & 0x80000u) || v & 7) continue;
+            for (q = 0; q < nw; q++) if (u32(f->b + w + CMD * q + 16) == C_LEAVE && has_flag(f, f->b + w + CMD * q, 0, v >> 3 & 0xFFFF)) return v;
+        }
+    }
+    return 0;
+}
+
+int jnm_line_spawns(JMFile *f, int i, const float in[3], const float to[3], const float out[3], const uint8_t cam[204])
+{
+    const uint32_t v = way_flag(f, i);
+    uint32_t s, d, c, p;
+    int k, n, nc = -1, at = -1, nd = list(f->b, f->n, B_DO, CMD, &d);
+    const int have = list(f->b, f->n, B_SPAWNS, SPAWN, &s);
+    if (!v) return -1;
+    for (k = 0; k < nd && at < 0; k++) {                    /* those of one that was shut: used again */
+        const uint8_t *q = f->b + d + CMD * k;
+        if (u32(q + 16) == C_NONE && (u32(q + 32) & 0xFFFF0000u) == JNM_PAIR && (int)(u32(q + 32) & 0xFFFF) + 1 < have) at = k;
+    }
+    if (at >= 0) n = (int)(u32(f->b + d + CMD * at + 32) & 0xFFFF);
+    else {
+        if ((n = grow(f, B_SPAWNS, SPAWN, 2, &s)) < 0 || (at = grow(f, B_DO, CMD, 1, &d)) < 0) return -1;
+    }
+    if (have < 0) return -1;
+    k = list(f->b, f->n, B_CAMERAS, CAMERA, &c);            /* its camera: the one it had, put out again, or one more */
+    if ((u32(f->b + d + CMD * (uint32_t)at + 36) & 0xFFFF0000u) == JNM_CAM && (int)(u32(f->b + d + CMD * (uint32_t)at + 36) & 0xFFFF) < k) {
+        nc = (int)(u32(f->b + d + CMD * (uint32_t)at + 36) & 0xFFFF);
+        k = list(f->b, f->n, B_START, CMD, &p);
+        while (--k >= 0) if (u32(f->b + p + CMD * (uint32_t)k + 16) == C_NONE && u32(f->b + p + CMD * (uint32_t)k + 20) == (uint32_t)nc && u32(f->b + p + CMD * (uint32_t)k + 32) == JNM_CAM) break;
+        if (k < 0) return -1;
+        w32(f->b + p + CMD * (uint32_t)k + 16, C_PUT_CAMERA); w32(f->b + p + CMD * (uint32_t)k + 32, 0);
+    } else {
+        if ((nc = grow(f, B_CAMERAS, CAMERA, 1, &c)) < 0 || (k = grow(f, B_START, CMD, 1, &p)) < 0 || command(f, p + CMD * (uint32_t)k, C_PUT_CAMERA, (uint32_t)nc, 0, 0, -1, 0)) return -1;
+    }
+    memcpy(f->b + c + CAMERA * (uint32_t)nc, cam, CAMERA);
+    memset(f->b + s + SPAWN * (uint32_t)n, 0, 2 * SPAWN);
+    w32(f->b + s + SPAWN * (uint32_t)n, 2);
+    point(f->b + s + SPAWN * (uint32_t)n + 8, in[0], in[1], in[2]);
+    w32(f->b + s + SPAWN * (uint32_t)n + 24, (uint32_t)(int32_t)lroundf(atan2f(to[0] - in[0], to[2] - in[2]) * 65536 / 6.2831853f));
+    point(f->b + s + SPAWN * (uint32_t)n + 32, to[0], to[1], to[2]);
+    w32(f->b + s + SPAWN * (uint32_t)(n + 1), 1);
+    point(f->b + s + SPAWN * (uint32_t)(n + 1) + 32, out[0], out[1], out[2]);
+    d += CMD * (uint32_t)at;
+    if (command(f, d, C_SKATE, 0, (uint32_t)n + 1, 0, 0, 0)) return -1;     /* the first player */
+    w32(f->b + u32(f->b + d), v);
+    w32(f->b + d + 32, JNM_PAIR | (uint32_t)n);             /* a fourth thing it's told, that the game never reads; and a fifth */
+    w32(f->b + d + 36, JNM_CAM | (uint32_t)nc);
+    return n;
+}
+
 int jnm_line_shut(JMFile *f, int i)
 {
     uint32_t heard[64], o, w, e;
@@ -260,6 +335,20 @@ int jnm_line_shut(JMFile *f, int i)
         w32(r + 16, C_NONE);
         for (left = j = 0; j < nw; j++) left |= u32(f->b + w + CMD * j + 16) == C_LEAVE && u32(f->b + w + CMD * j + 20) == x;
         if (!left && x < (uint32_t)ne) w32(f->b + e + EXIT * x, 0);
+    }
+    nw = list(f->b, f->n, B_DO, CMD, &w);
+    for (k = 0; k < nw; k++) {                              /* nor skates off, or is watched by its camera */
+        uint8_t *r = f->b + w + CMD * k;
+        if (u32(r + 16) != C_SKATE) continue;
+        for (j = 0; j < nh && !(has_flag(f, r, 0, heard[j]) && !is_set(f, heard[j])); j++) ;
+        if (j == nh) continue;
+        w32(r + 16, C_NONE);
+        if ((u32(r + 36) & 0xFFFF0000u) != JNM_CAM) continue;
+        c = list(f->b, f->n, B_START, CMD, &o);
+        for (j = 0; j < c; j++) {
+            uint8_t *z = f->b + o + CMD * j;
+            if (u32(z + 16) == C_PUT_CAMERA && u32(z + 20) == (u32(r + 36) & 0xFFFF)) { w32(z + 16, C_NONE); w32(z + 32, JNM_CAM); }
+        }
     }
     return 0;
 }

@@ -77,7 +77,7 @@ Some plain railings in the game are marked as half-pipe edges too; without a hal
 - Click a corner of a picked face to move it: with G, Page Up and Page Down, or by typing its place and **Put it there**. Every face that meets there goes along. Only the collision moves.
 - **A box here** puts a box into the wall you clicked, or on the floor. Set its size, turn it with `[` and `]`, move it with G. **Cut it out** makes an opening of it, in what's seen too if that's ticked: **closed** (with a floor, walls, a ceiling and an end), **open** (without the end, to go right through) or **only the hole**. **Make it solid** makes a block of it. Its sides take the look of the ground there, or else of the wall.
 
-For a way to another stage: cut a closed opening into a wall, then in **Select** use **Add a way out** and move the line into it.
+For a way to another stage: cut a closed opening into a wall, then in **Select** use look into it and press **Add a way out**.
 
 These changes are saved at once, and can only start with everything else saved. **Undo** takes them back one by one, until you leave the stage. Rails, props and see-through shadows aren't cut.
 
@@ -87,7 +87,7 @@ These changes are saved at once, and can only start with everything else saved. 
 
 **New stage...**, at the top of the **Stages** list, makes one:
 
-- **Blank stage:** a floor with a box, a low box, a wall, a ramp and a quarter pipe on it, to copy, move and delete. Its sky, light and music are those of the stage and mission you pick. It has a mission with nothing in it: one line that leads back to that mission, and you're put back when you fall off.
+- **Blank stage:** a floor with a box, a low box, a wall, a ramp and a quarter pipe on it, to copy, move and delete. Its sky, light and music are those of the stage and mission you pick. It has a mission with nothing in it: one way out that leads back to that mission, which you also come in by, and you're put back when you fall off.
 - **Copy one there is:** the whole stage, and one of its missions with all that's in it.
 
 **Its number** is one of those the game can load and has no stage for. The game picks a stage by its mission, so the new stage gets a mission too, in the same chapter as the one you picked. To get there, open a mission of that chapter, **Add a way out**, and choose the new stage's mission in **Leads to**. A way out never changes the chapter: choose the new stage from a mission of another chapter, and it gets a mission for that one too.
@@ -140,7 +140,8 @@ They're changed in the mission shown; **The same in all missions** does it for t
 **Trigger lines** (yellow), **Fall-out warps** (purple), **Parked cars** (blue) and **The crowd** (pink) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
 
 - **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be removed: the game goes by their numbers.
-- **Ways out** are trigger lines that lead to another mission. **Leads to** chooses which, of the same chapter, and **At spawn** where you come in. **Add a way out** puts a new one where you're looking, **Make it a way out** turns another line into one (what it did before is gone), and **Close this way out** makes it lead nowhere. These three save at once; Undo doesn't take them back.
+- **Ways out** are trigger lines that lead to another mission. **Leads to** chooses which, of the same chapter, and **At spawn** where you come in. **Add a way out** puts a new one where the middle of the view is, as wide as the space between the walls there, up to 200. **Make it a way out** turns another line into one (what it did before is gone), and **Close this way out** makes it lead nowhere. These save at once; Undo doesn't take them back.
+- A new way out has what the game's have: a **spawn** to come in at, skating from it, a place to skate off to when you leave, and a **camera** that watches both. They go along when the line is moved or turned, stopping short of walls, and can be moved on their own like any other. One made before this has a button for them, **Add its spawns and camera**. If it leads to a stage made here, that stage's way back leads to it; with more than one way in, **Its way back: to here** chooses.
 - **Fall-out areas** put you back at their purple post. Their corners can be moved, areas removed (Del), and more added (Ctrl+D) that go to the same post. One under a floor is picked by its line to the post.
 - **Parked cars**: **Add a car** when nothing is picked, or Ctrl+D for more like one. **Model** changes which car it is. One put on a slope lies along it.
 - **The crowd**: **Add somebody**, or Ctrl+D. **Who** and **Doing** are the game's own numbers (0 to 5 walk, 6 to 25 mostly stand). Click a point of a picked path to move it, cut it, or add another after it.

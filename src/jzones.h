@@ -7,7 +7,7 @@
  * A sign's arrow turns to a point. A camera only has where it is: the game has
  * it look at the player, 14 over their feet.
  *
- * The script goes by their numbers, so none are added or removed. */
+ * The script goes by their numbers, so none are removed, or added but at the end (jnewmis.h). */
 #pragma once
 #include "jmfile.h"
 
@@ -58,4 +58,8 @@ int  jzone_to_all(JZones *c, int m, int i);
 
 void *jzone_state(const JZones *c);                 /* all as they are, for jzone_set_state (malloc'd) */
 void jzone_set_state(JZones *c, const void *st);
+/* m62: the box and camera of a way out, as the game's are: from the middle of its line on the ground, the way it's crossed (level, 1 long), how
+ * wide it is, how far past it you go; the camera stands at `cam` */
+void jzone_exit(JZBox *b, const float mid[3], const float way[3], float wide, float past, const float cam[3]);
+void jzone_camera(uint8_t out[204], const JZBox *b);        /* as it is in a file */
 int  jzone_write(const JZones *c, int m, const uint8_t *was, size_t n, JMFile *f);  /* into its file; was: as it is now. 0, -1 not as read */

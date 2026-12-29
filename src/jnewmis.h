@@ -17,7 +17,7 @@ int  jnm_can_empty(const uint8_t *b, size_t n); /* it has all an empty one needs
 /* its copy, for stage `stage` (11). The area's map isn't loaded with it: the game would look for the new stage's in it, past its
  * end, on the pause screen; without it, it draws none. 0, -1 */
 int  jnm_copy(JMFile *f, const uint8_t *b, size_t n, int stage);
-/* and emptied: nobody and nothing in it, everybody starts at `at` facing north, below the floor (y -200) is a fall-out
+/* and emptied: nobody and nothing in it, everybody starts at `at` facing north, or comes in from the line, below the floor (y -200) is a fall-out
  * back there, and one trigger line, at `line` (four corners), leads to mission `back`, spawn `spawn` */
 int  jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int spawn);
 
@@ -27,6 +27,13 @@ int  jnm_empty(JMFile *f, const float at[3], const float line[12], int back, int
 int  jnm_warp(JMFile *f, const float line[12], int to, int spawn);
 /* its trigger line i, made to lead there and to do nothing else; one that leads somewhere has jexits.h for that */
 int  jnm_line_out(JMFile *f, int i, int to, int spawn);
+
+/* m62: a way out's own spawns, as the game's have: one to come in at, `in`, skating to `to`, and the place `out` you skate off
+ * to on crossing line i (the script's command 74, with the first one's number noted on it: jexits.h); and the camera round it (jzone_camera's bytes),
+ * its number noted there too. The first spawn's number; -1 */
+#define JNM_PAIR 0x5A0000u
+#define JNM_CAM  0x5B0000u
+int  jnm_line_spawns(JMFile *f, int i, const float in[3], const float to[3], const float out[3], const uint8_t cam[204]);
 
 /* and shut: it stays where it is and does nothing, and what only it led to is an exit no more */
 int  jnm_line_shut(JMFile *f, int i);

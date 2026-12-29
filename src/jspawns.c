@@ -58,7 +58,7 @@ static void uses(JSpotMis *m, const uint8_t *b, size_t n)
             switch (jmf_u32(q)) {
             case 72: use_add(m, a0, U_START, a0); break;        /* a player goes to the place of its own number, unless an exit said another */
             case 73: case 79: use_add(m, a2, U_CHAR, 0); break;
-            case 74: use_add(m, a1, U_PUT, 0); break;
+            case 74: use_add(m, a1, U_PUT, a2); break;        /* a2: with a word from the DJ, on being turned back */
             case 229: use_add(m, a1, U_DANCE, 0); break;
             case 247: use_add(m, a0, U_END, 0); break;
             }
@@ -163,7 +163,7 @@ int jspot_use(const JSpots *c, int mi, int i, int k, char *out, size_t n)
         case U_START: if (m->use[u].a) snprintf(out, n, "Player %d's start", m->use[u].a + 1); else snprintf(out, n, "The start"); break;
         case U_STOP: snprintf(out, n, "Back from the graffiti stop"); break;
         case U_CHAR: snprintf(out, n, "Somebody else's place"); break;
-        case U_PUT: snprintf(out, n, s->kind == SP_BACK ? "Turned back to here" : "Put here by the script"); break;
+        case U_PUT: snprintf(out, n, s->kind != SP_BACK ? "Put here by the script" : m->use[u].a ? "Turned back to here" : "Skated to on crossing a line"); break;
         case U_DANCE: snprintf(out, n, "The victory dance"); break;
         default: snprintf(out, n, "The end of the test run"); break;
         }
@@ -201,6 +201,8 @@ void jspot_move(JSpots *c, int mi, int i, int end, const float p[3])
     }
     put_at(&m->s[i], end, p);
 }
+
+void jspot_put(JSpots *c, int mi, int i, int end, const float p[3]) { put_at(&c->mis[mi].s[i], end, p); }
 
 void jspot_turn(JSpots *c, int mi, int i, float deg)
 {

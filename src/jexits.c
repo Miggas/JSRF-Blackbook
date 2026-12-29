@@ -1,5 +1,6 @@
 /* m59: where a mission's ways out lead: see jexits.h */
 #include "jexits.h"
+#include "jnewmis.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,6 +49,39 @@ static int read_uses(JXMis *m, const uint8_t *b, size_t n)
     return 0;
 }
 
+/* the lines crossing which skates the player somewhere: the script's command 74, on a flag of theirs */
+static int read_pairs(JXMis *m, const uint8_t *b, size_t n)
+{
+    uint32_t lo, wo;
+    const int nl = list(b, n, SCRIPT + 8, CMD, &lo), nw = list(b, n, SCRIPT + 16, CMD, &wo);
+    int i, j, k;
+    for (i = 0; i < nl; i++) {
+        const uint8_t *q = b + lo + CMD * i;
+        const uint32_t p = u32(q + 8), c = u32(q + 12), line = u32(q + 28);
+        if (u32(q + 16) != 1 || line > 255 || !p || c > 1000 || (size_t)p + 4 * c > n) continue;
+        for (j = 0; j < (int)c; j++) for (k = 0; k < nw; k++) {
+            const uint8_t *w = b + wo + CMD * k;
+            const uint32_t v = u32(b + p + 4 * j), to = u32(w + 24), t = u32(w + 32), z = u32(w + 36);
+            JXPair *np;
+            if (!(v & 0x80000u) || u32(w + 16) != 74 || to > 1000 || !has(b, n, w, 0, v)) continue;
+            if (!(np = (JXPair *)realloc(m->pair, sizeof *np * (size_t)(m->npair + 1)))) return -1;
+            m->pair = np;
+            np[m->npair].line = (uint8_t)line; np[m->npair].out = (int16_t)to;
+            np[m->npair].cam = (int16_t)((z & 0xFFFF0000u) == JNM_CAM && (z & 0xFFFF) < 1000 ? (int)(z & 0xFFFF) : -1);
+            np[m->npair++].in = (int16_t)((t & 0xFFFF0000u) == JNM_PAIR && (t & 0xFFFF) < 1000 ? (int)(t & 0xFFFF) : -1);
+        }
+    }
+    return 0;
+}
+
+const JXPair *jexit_pair(const JExits *c, int mi, int line)
+{
+    const JXMis *m = &c->mis[mi];
+    int i;
+    for (i = 0; i < m->npair; i++) if (m->pair[i].line == line) return &m->pair[i];
+    return NULL;
+}
+
 int jexit_mission_add(JExits *c, const uint8_t *b, size_t n)
 {
     JXMis m, *nm = (JXMis *)realloc(c->mis, sizeof m * (size_t)(c->nmis + 1));
@@ -61,7 +95,7 @@ int jexit_mission_add(JExits *c, const uint8_t *b, size_t n)
         const uint8_t *q = b + m.off + SIZE * i;
         m.e[i].how = (int32_t)u32(q); m.e[i].to = (int32_t)u32(q + 4); m.e[i].spawn = (int32_t)u32(q + 8);
     }
-    if (read_uses(&m, b, n)) { free(m.e); free(m.use); return -1; }
+    if (read_uses(&m, b, n) || read_pairs(&m, b, n)) { free(m.e); free(m.use); free(m.pair); return -1; }
     c->mis[c->nmis++] = m;
     return 0;
 }
@@ -69,7 +103,7 @@ int jexit_mission_add(JExits *c, const uint8_t *b, size_t n)
 void jexit_free(JExits *c)
 {
     int i;
-    for (i = 0; i < c->nmis; i++) { free(c->mis[i].e); free(c->mis[i].use); }
+    for (i = 0; i < c->nmis; i++) { free(c->mis[i].e); free(c->mis[i].use); free(c->mis[i].pair); }
     free(c->mis);
     memset(c, 0, sizeof *c);
 }

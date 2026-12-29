@@ -126,6 +126,7 @@ static struct {
     struct MisFile { char file[24]; size_t size0, size; } *mfile;    /* m51: the missions' files, each with its size as read, and now */
     JCans cans;                            /* m51: their cans */
     JExits exits;                          /* m59: where their ways out lead */
+    int back_no, back_at, back_n;          /* m62: a mission's ways back here, to that spawn: how many aren't (-1 not looked yet) */
     int spawns_no, spawns_n, spawns_at; char spawns_is[48];     /* a mission's spawns, how many; what one is */
     JZones zones;                          /* m58: their exit names and cameras */
     int zsel, zgrab, zend, zlevel;         /* the one picked (-1); it follows the mouse (2 once moved): its camera or its arrow's point (zend), not the box; it goes level */
@@ -1467,6 +1468,7 @@ static void spot_ungrab(void);
 static void thing_ungrab(void);
 static void zone_ungrab(void);
 static int shape_undo(void);
+static void way_forget(void);
 static int ed_undo(void)
 {
     struct Undo *u;
@@ -1482,12 +1484,15 @@ static int ed_undo(void)
     if (u->cans || u->souls || u->spots || u->things || u->zones || u->exits) {     /* m51, m54, m56 to m59: one of these alone */
         if (u->cans) { jcan_set_state(&G.cans, u->cans); G.csel = -1; }
         else if (u->souls) jsoul_set_state(&G.souls, u->souls);
-        else if (u->spots) jspot_set_state(&G.spots, u->spots);
-        else if (u->zones) jzone_set_state(&G.zones, u->zones);
+        else if (u->spots && !u->things) jspot_set_state(&G.spots, u->spots);
+        else if (u->zones && !u->things) jzone_set_state(&G.zones, u->zones);
         else if (u->exits) jexit_set_state(&G.exits, u->exits);
         else {
             const int n0 = G.mis_sel >= 0 && G.mis_sel < G.things.nmis ? G.things.mis[G.mis_sel].now->n : 0;
             jthing_set_state(&G.things, u->things);
+            if (u->spots) jspot_set_state(&G.spots, u->spots);  /* m62 */
+            if (u->zones) jzone_set_state(&G.zones, u->zones);
+            way_forget();
             if (thing_here() && G.things.mis[G.mis_sel].now->n == n0) { if (G.tpt >= thing_here()->n) G.tpt = -1; } else G.tsel = -1;     /* their numbers move when one is added or removed */
         }
         undo_free(u);
@@ -4049,6 +4054,139 @@ static void zones_draw(const float f[3], const float r[3], const float u[3], int
     }
 }
 
+/* ---- m62: a way out's own spawns: where you come in, skating from it, and where you skate off to ---- */
+
+static struct { int no, line; float pts[12], at[4][3], way[3]; JZBox cam; } s_way = { .no = -1 };    /* the picked one, as when its spawns were last put at it */
+static void way_forget(void) { s_way.no = -1; }
+
+/* the picked line's spawns, when they're its own (made here) */
+static const JXPair *way_pair(void)
+{
+    const JThing *t = thing_here();
+    const JXPair *p = t && t->kind == JT_EXIT && G.mis_sel < G.exits.nmis && G.mis_sel < G.spots.nmis ? jexit_pair(&G.exits, G.mis_sel, t->id) : NULL;
+    return p && p->in >= 0 && p->in < G.spots.mis[G.mis_sel].cnt[0] && p->out < G.spots.mis[G.mis_sel].cnt[0] ? p : NULL;
+}
+
+/* a wall between two places, at the height of a chest: how far there (len when none) */
+static float way_clear(const float p[3], const float d[3], float len)
+{
+    int i, k;
+    for (i = 0; i < G.s.nct; i++) {
+        const float *v[3];
+        float e1[3], e2[3], q[3], tv[3], n[3], det, x, y, t;
+        for (k = 0; k < 3; k++) v[k] = G.s.cp + (size_t)G.s.cix[3 * i + k] * 3;
+        for (k = 0; k < 3; k++) { e1[k] = v[1][k] - v[0][k]; e2[k] = v[2][k] - v[0][k]; tv[k] = p[k] + (k == 1 ? 12.0f : 0) - v[0][k]; }
+        n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+        if (fabsf(n[1]) > 0.7f * sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) || ct_gone(i)) continue;
+        det = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+        if (fabsf(det) < 1e-6f) continue;
+        t = -(tv[0] * n[0] + tv[1] * n[1] + tv[2] * n[2]) / det;
+        if (t < 0 || t >= len) continue;
+        for (k = 0; k < 3; k++) q[k] = tv[k] + d[k] * t;
+        det = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+#define WAY_IN(a, b) (((a)[1] * (b)[2] - (a)[2] * (b)[1]) * n[0] + ((a)[2] * (b)[0] - (a)[0] * (b)[2]) * n[1] + ((a)[0] * (b)[1] - (a)[1] * (b)[0]) * n[2])
+        x = WAY_IN(q, e2) / det; y = WAY_IN(e1, q) / det;
+#undef WAY_IN
+        if (x >= 0 && y >= 0 && x + y <= 1) len = t;
+    }
+    return len;
+}
+
+/* along the ground from p, up to len: short of a wall, and of where there's no ground */
+static void way_along(const float p[3], const float d[3], float len, float out[3])
+{
+    const float clear = way_clear(p, d, len + 12);
+    float s, y;
+    len = fminf(len, fmaxf(clear - 12, 0));
+    memcpy(out, p, 12);
+    for (s = 0; s < len; ) {
+        const float step = fminf(10, len - s);
+        const float at[3] = { out[0] + d[0] * step, out[1] + 12, out[2] + d[2] * step };
+        if (jg_ground(&G.s, at, 40, &y)) break;
+        out[0] = at[0]; out[1] = y; out[2] = at[2];
+        s += step;
+    }
+}
+
+/* where the spawns of a line go (its corners, the way it's crossed): to come in at, to skate to from there, to skate off to; then its middle, on
+ * the ground. And its camera. As the game's are, about: 15 from it, then 160, and 156 past it; the camera 242 before it, 30 up */
+static void way_places(const float c[12], const float way[3], float at[4][3], JZBox *cam)
+{
+    const float l = hypotf(way[0], way[2]), in[3] = { l > 0 ? -way[0] / l : 0, 0, l > 0 ? -way[2] / l : 1 }, off[3] = { -in[0], 0, -in[2] };
+    float m[3], y, far;
+    int k;
+    for (k = 0; k < 3; k++) m[k] = (c[k] + c[3 + k] + c[6 + k] + c[9 + k]) / 4;
+    m[1] = fminf(fminf(c[1], c[4]), fminf(c[7], c[10])) + 12;
+    if (jg_ground(&G.s, m, 80, &y)) { float hi[3] = { m[0], fmaxf(fmaxf(c[1], c[4]), fmaxf(c[7], c[10])), m[2] }; y = jg_ground(&G.s, hi, hi[1] - m[1] + 80, &y) ? m[1] - 12 : y; }
+    m[1] = y;
+    way_along(m, in, 15, at[0]);
+    far = fminf(242, fmaxf(way_clear(m, in, 254) - 12, 5));
+    way_along(at[0], in, fminf(160, fmaxf(far - 65, 20)), at[1]);     /* not under the camera */
+    way_along(m, off, 156, at[2]);
+    for (k = 0; k < 3; k += 2) {                /* no room: still two places, for the way to be known */
+        if (hypotf(at[1][0] - at[0][0], at[1][2] - at[0][2]) < 5) { at[1][0] = at[0][0] + in[0] * 5; at[1][2] = at[0][2] + in[2] * 5; }
+        if (hypotf(at[2][0] - m[0], at[2][2] - m[2]) < 5) { at[2][0] = m[0] + off[0] * 5; at[2][2] = m[2] + off[2] * 5; }
+    }
+    memcpy(at[3], m, 12);
+    {
+        const float past = hypotf(at[2][0] - m[0], at[2][2] - m[2]);
+        const float eye[3] = { m[0] + in[0] * far, m[1] + (far < 200 ? 50.0f : 30.0f), m[2] + in[2] * far };       /* near: over them */
+        float wide = 0;
+        for (k = 3; k < 12; k += 3) wide = fmaxf(wide, hypotf(c[k] - c[0], c[k + 2] - c[2]));
+        jzone_exit(cam, m, off, wide, past, eye);
+    }
+}
+
+/* the picked way out's spawns kept with it: where they'd be put, or, moved apart by hand, as far from there as they were */
+static void way_follow(void)
+{
+    const JXPair *p = way_pair();
+    const float *c;
+    float way[3], at[4][3], to[3];
+    JZBox cam;
+    int i, k, same;
+    if (!p) { way_forget(); return; }
+    c = jthing_points(&G.things, G.mis_sel, G.tsel);
+    same = s_way.no == G.misno[G.mis_sel] && s_way.line == thing_here()->id;
+    if (same && !memcmp(c, s_way.pts, sizeof s_way.pts)) return;
+    jthing_exit_way(&G.things, G.mis_sel, G.tsel, way);
+    way_places(c, way, at, &cam);
+    for (i = 0; same && i < 3; i++) {
+        const int s = i < 2 ? p->in : p->out, end = i > 0;
+        const float *now = jspot_at(&G.spots.mis[G.mis_sel].s[s], end);
+        for (k = 0; k < 3; k++) to[k] = fabsf(now[0] - s_way.at[i][0]) + fabsf(now[1] - s_way.at[i][1]) + fabsf(now[2] - s_way.at[i][2]) < 1 ? at[i][k] : now[k] + at[i][k] - s_way.at[i][k];
+        jspot_put(&G.spots, G.mis_sel, s, end, to);
+        G.need = 1;
+    }
+    if (same && p->cam >= 0 && G.mis_sel < G.zones.nmis && p->cam < G.zones.mis[G.mis_sel].cnt[JZ_CAMERA]) {
+        JZone *z = &G.zones.mis[G.mis_sel].z[G.zones.mis[G.mis_sel].cnt[JZ_NAME] + p->cam];
+        float d[3], off = 0;
+        for (i = 0; i < 6; i++) for (k = 0; k < 3; k++) off = fmaxf(off, fmaxf(fabsf(z->b.p[i][k] - s_way.cam.p[i][k]), 100 * fabsf(z->b.n[i][k] - s_way.cam.n[i][k])));
+        for (k = 0; k < 3; k++) { off = fmaxf(off, fabsf(z->b.at[k] - s_way.cam.at[k])); d[k] = at[3][k] - s_way.at[3][k]; }
+        if (off < 1 && z->b.what == cam.what) z->b = cam;
+        else {
+            const float deg = (atan2f(way[0], way[2]) - atan2f(s_way.way[0], s_way.way[2])) * 180 / 3.14159265f;
+            jzone_move(&z->b, d); jzone_along(z, d);
+            if (fabsf(deg) > 0.01f) {           /* round the line, not itself */
+                float m0[3], m1[3], e[3];
+                const float a = deg * 3.14159265f / 180;
+                jzone_middle(&z->b, m0);
+                m1[0] = at[3][0] + (m0[0] - at[3][0]) * cosf(a) + (m0[2] - at[3][2]) * sinf(a);
+                m1[2] = at[3][2] - (m0[0] - at[3][0]) * sinf(a) + (m0[2] - at[3][2]) * cosf(a);
+                e[0] = m1[0] - m0[0]; e[1] = 0; e[2] = m1[2] - m0[2];
+                jzone_turn(&z->b, deg);
+                jzone_move(&z->b, e);
+                jzone_along_turn(z, at[3], deg);
+            }
+        }
+        G.need = 1;
+    }
+    s_way.cam = cam; memcpy(s_way.way, way, 12);
+    s_way.no = G.misno[G.mis_sel]; s_way.line = thing_here()->id;
+    memcpy(s_way.pts, c, sizeof s_way.pts);
+    memcpy(s_way.at, at, sizeof at);
+}
+
 static void things_draw(const float f[3], const float r[3], const float u[3], int thick)
 {
     const JTSet *s;
@@ -4215,10 +4353,13 @@ static void thing_pick(int i, int pt)           /* -1: none; it alone */
     G.sel = -1; pset_clear(); rail_pick(-1); G.gsel = G.csel = G.usel = G.qsel = G.zsel = -1;
 }
 
+static const JXPair *way_pair(void);
+static void way_forget(void);
 static int thing_snap(void)                     /* the things as they are, before a change: 0, or -1 no memory */
 {
     struct Undo *u = undo_new();
     if (!(u->things = jthing_state(&G.things))) return -1;
+    if (way_pair() && (!(u->spots = jspot_state(&G.spots)) || !(u->zones = jzone_state(&G.zones)))) { undo_free(u); return -1; }     /* m62: its spawns and camera go with it */
     G.nundo++;
     return 0;
 }
@@ -4261,7 +4402,13 @@ static void thing_ungrab(void)                  /* back where it was; a new one 
     if (!G.tgrab) return;
     n0 = G.things.mis[G.mis_sel].now->n;
     G.tgrab = 0;
-    if (G.nundo && G.undo[G.nundo - 1].things) { jthing_set_state(&G.things, G.undo[G.nundo - 1].things); undo_free(&G.undo[--G.nundo]); }
+    if (G.nundo && G.undo[G.nundo - 1].things) {
+        jthing_set_state(&G.things, G.undo[G.nundo - 1].things);
+        if (G.undo[G.nundo - 1].spots) jspot_set_state(&G.spots, G.undo[G.nundo - 1].spots);
+        if (G.undo[G.nundo - 1].zones) jzone_set_state(&G.zones, G.undo[G.nundo - 1].zones);
+        undo_free(&G.undo[--G.nundo]);
+        way_forget();
+    }
     if (G.things.mis[G.mis_sel].now->n != n0) G.tsel = -1;
     G.need = 1;
 }
@@ -4737,9 +4884,22 @@ static int mis_add(int (*add)(JMFile *f, const void *u), const void *u, char *ms
     return r;
 }
 
-typedef struct { float line[12]; int at, to, spawn; } NewLine;
-static int add_line(JMFile *f, const void *u) { const NewLine *l = (const NewLine *)u; return jnm_warp(f, l->line, l->to, l->spawn); }
-static int open_line(JMFile *f, const void *u) { const NewLine *l = (const NewLine *)u; return jnm_line_out(f, l->at, l->to, l->spawn); }
+typedef struct { float line[12], places[4][3]; JZBox cam; int at, to, spawn; } NewLine;       /* its spawns' and camera's (way_places) */
+static int pair_line(JMFile *f, const void *u)          /* m62 */
+{
+    const NewLine *l = (const NewLine *)u;
+    uint8_t cam[204];
+    jzone_camera(cam, &l->cam);
+    return jnm_line_spawns(f, l->at, l->places[0], l->places[1], l->places[2], cam) < 0 ? -1 : 0;
+}
+static int add_line(JMFile *f, const void *u)
+{
+    NewLine l = *(const NewLine *)u;
+    if (jnm_warp(f, l.line, l.to, l.spawn)) return -1;
+    l.at = (int)jmf_u32(f->b + 104) - 1;        /* the last of its lines */
+    return pair_line(f, &l);
+}
+static int open_line(JMFile *f, const void *u) { const NewLine *l = (const NewLine *)u; return jnm_line_out(f, l->at, l->to, l->spawn) || pair_line(f, u) ? -1 : 0; }
 
 static int shut_line(JMFile *f, const void *u) { return jnm_line_shut(f, ((const NewLine *)u)->at); }
 
@@ -4767,6 +4927,40 @@ static int first_place(void)
     return any;
 }
 
+/* mission `to`'s ways out to the one shown, made to come in at its spawn `in`. How many weren't so (put: they are now); -1 it can't be read or written */
+static int way_back(int to, int in, int put)
+{
+    JExits x = { 0 };
+    JMFile f = { NULL, 0, 0, 0 };
+    char rel[48];
+    size_t n = 0;
+    uint8_t *b = mis_bytes(to, "bin", &n);
+    int i, k = 0, r = b && !jexit_mission_add(&x, b, n) ? 0 : -1;
+    for (i = 0; !r && i < x.mis[0].n; i++) {
+        JXExit *e = &x.mis[0].e[i];
+        if (e->how < 251 || e->how > 253 || e->to % 100 != G.misno[G.mis_sel] % 100 || e->spawn == in) continue;
+        e->spawn = in; k++;
+    }
+    if (!r && k && put) {
+        snprintf(rel, sizeof rel, "Mission/mssn%04d.bin", to);
+        r = jmf_open(&f, b, n) || jexit_write(&x, 0, b, n, &f) || s_saver(rel, f.b, f.n, s_saver_u) ? -1 : 0;
+        jmf_free(&f);
+    }
+    jexit_free(&x);
+    free(b);
+    return r ? -1 : k;
+}
+static int is_made(int no) { int k; const int st = stage_at(no); for (k = 0; k < JNM_STAGES; k++) if (jnm_stages[k] == st) return 1; return 0; }
+
+/* a way out just made, picked: where it leads, if made here, leads back to it. 1 it does now */
+static int way_both(int to)
+{
+    const JXPair *p = way_pair();
+    if (!p || !is_made(to) || way_back(to, p->in, 1) <= 0) return 0;
+    G.back_no = -1;
+    return 1;
+}
+
 static int line_ready(char *msg, size_t msgn)
 {
     if (G.misno[G.mis_sel] >= 1000) snprintf(msg, msgn, "Only the story's missions lead to one another.");
@@ -4775,30 +4969,78 @@ static int line_ready(char *msg, size_t msgn)
     return 0;
 }
 
-/* an upright line, 200 wide and high, where the view looks, crossed going away from it */
+/* where a new line goes: at what's in the middle of the view, or some way ahead; before a wall, square to it. way: how it's crossed */
+static void line_spot(float at[3], float way[3])
+{
+    const uint32_t under = G.hover;             /* the mouse is on the button */
+    const float *v[3];
+    float d[3], e[3], f[3], n[3], h, l;
+    int k, hit;
+    way[0] = sinf(G.yaw); way[1] = 0; way[2] = cosf(G.yaw);
+    G.hover = G.idb && G.rw > 0 ? G.idb[(size_t)(G.rh / 2) * G.rw + G.rw / 2] : 0;
+    hit = !surf_hit((float)G.tw / 2, (float)G.th / 2, at, v, d) && hypotf(at[0] - G.pos[0], at[2] - G.pos[2]) < 1500;
+    if (hit) {
+        for (k = 0; k < 3; k++) { e[k] = v[1][k] - v[0][k]; f[k] = v[2][k] - v[0][k]; }
+        n[0] = e[1] * f[2] - e[2] * f[1]; n[1] = e[2] * f[0] - e[0] * f[2]; n[2] = e[0] * f[1] - e[1] * f[0];
+        l = hypotf(n[0], n[2]);
+        if (l > fabsf(n[1])) {                  /* a wall: 45 before it */
+            if (n[0] * d[0] + n[2] * d[2] < 0) l = -l;
+            if ((n[0] * way[0] + n[2] * way[2]) / l > 0.5f) { way[0] = n[0] / l; way[2] = n[2] / l; }
+            at[0] -= way[0] * 45; at[2] -= way[2] * 45;
+        }
+        at[1] += 2;
+    } else for (k = 0; k < 3; k++) at[k] = G.pos[k] + way[k] * 300;
+    if (!can_height(at, &h)) at[1] -= h;
+    G.hover = under;
+}
+
+/* an upright line there, 200 wide and high, or as wide as there's room between walls */
 static void line_new(char *msg, size_t msgn)
 {
     NewLine l;
-    float at[3], h;
-    const float sx = cosf(G.yaw) * 100, sz = -sinf(G.yaw) * 100;
+    float at[3], way[3], side[2];
     int i;
     if (!line_ready(msg, msgn)) return;
-    if (can_place((float)G.tw / 2, (float)G.th / 2, 0, at) || s_on_wall || hypotf(at[0] - G.pos[0], at[2] - G.pos[2]) > 1500) {      /* nothing near: some way ahead */
-        at[0] = G.pos[0] + sinf(G.yaw) * 300; at[2] = G.pos[2] + cosf(G.yaw) * 300; at[1] = G.pos[1];
-        if (!can_height(at, &h)) at[1] -= h;
-    }
+    line_spot(at, way);
     memset(&l, 0, sizeof l);
+    for (i = 0; i < 2; i++) {
+        const float r[3] = { i ? -way[2] : way[2], 0, i ? way[0] : -way[0] };
+        side[i] = fminf(100, fmaxf(way_clear(at, r, 100), 10) + 2);
+    }
     for (i = 0; i < 4; i++) {
-        const float s = i == 1 || i == 2 ? -1.0f : 1.0f;
-        l.line[3 * i] = at[0] + s * sx; l.line[3 * i + 1] = at[1] + (i > 1 ? 0 : 200.0f); l.line[3 * i + 2] = at[2] + s * sz;
+        const float s = i == 1 || i == 2 ? -side[1] : side[0];
+        l.line[3 * i] = at[0] + s * way[2]; l.line[3 * i + 1] = at[1] + (i > 1 ? 0 : 200.0f); l.line[3 * i + 2] = at[2] - s * way[0];
     }
     l.to = first_place();
     l.spawn = way_in(l.to);
+    way_places(l.line, way, l.places, &l.cam);
     if (mis_add(add_line, &l, msg, msgn)) return;
     G.showexit = 1;
     for (i = G.things.mis[G.mis_sel].now->n - 1; i >= 0 && G.things.mis[G.mis_sel].now->t[i].kind != JT_EXIT; i--) ;
     thing_pick(i, -1);
-    snprintf(msg, msgn, "A way out is added, and saved, in mission %04d. Move it with G, and choose where it leads.", G.misno[G.mis_sel]);
+    i = way_both(l.to);
+    snprintf(msg, msgn, "A way out is added, and saved, in mission %04d, with its spawns and camera%s. Move it with G, and choose where it leads.", G.misno[G.mis_sel],
+             i ? "; the way back from there leads here" : "");
+}
+
+static void line_places(NewLine *l)             /* the picked one's */
+{
+    float way[3];
+    jthing_exit_way(&G.things, G.mis_sel, G.tsel, way);
+    way_places(jthing_points(&G.things, G.mis_sel, G.tsel), way, l->places, &l->cam);
+}
+
+/* m62: a way out without them given its spawns */
+static void line_paired(int to, char *msg, size_t msgn)
+{
+    NewLine l;
+    const int sel = G.tsel;
+    memset(&l, 0, sizeof l);
+    l.at = thing_here()->id;
+    line_places(&l);
+    if (mis_add(pair_line, &l, msg, msgn)) return;
+    thing_pick(sel, -1);
+    snprintf(msg, msgn, "It has its spawns and camera now%s. It's saved, in mission %04d.", way_both(to) ? ", and the way back from there leads here" : "", G.misno[G.mis_sel]);
 }
 
 /* the picked line, which does something else, made a way out */
@@ -4809,8 +5051,10 @@ static void line_opened(char *msg, size_t msgn)
     if (!thing_here() || !line_ready(msg, msgn)) return;
     memset(&l, 0, sizeof l);
     l.at = thing_here()->id; l.to = first_place(); l.spawn = way_in(l.to);
+    line_places(&l);
     if (mis_add(open_line, &l, msg, msgn)) return;
     thing_pick(sel, -1);
+    way_both(l.to);
     snprintf(msg, msgn, "It's a way out now, and saved, in mission %04d. Choose where it leads.", G.misno[G.mis_sel]);
 }
 
@@ -5313,7 +5557,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
 {
     char buf[8192], *tok, *save = NULL;
     snprintf(buf, sizeof buf, "%s", script);
-    for (tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
+    for (tok = strtok_r(buf, ";", &save); tok; way_follow(), tok = strtok_r(NULL, ";", &save)) {
         int k = -1, j, k4;
         float a = 0, b2 = 0, c = 0, d = 0;
         while (*tok == ' ') tok++;
@@ -5386,6 +5630,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
         else if (!strncmp(tok, "xnew", 4)) line_new(msg, msgn);     /* m59 */
         else if (!strncmp(tok, "xopen", 5)) line_opened(msg, msgn);
         else if (!strncmp(tok, "xshut", 5)) line_shut(msg, msgn);
+        else if (!strncmp(tok, "xpair", 5)) { const int ex = thing_here() ? jexit_of(&G.exits, G.mis_sel, thing_here()->id, 0) : -1; if (ex >= 0) line_paired(G.exits.mis[G.mis_sel].e[ex].to, msg, msgn); }
         else if (sscanf(tok, "xmis %d", &j) == 1) { if (G.mis_sel >= 0) mission_for(j, msg, msgn); }
         else if (sscanf(tok, "xto %d %d", &j, &k) == 2) { const int ex = thing_here() ? jexit_of(&G.exits, G.mis_sel, thing_here()->id, 0) : -1; if (ex >= 0) exit_to(ex, j, k, 1, msg, msgn); }
         else if (!strncmp(tok, "zsel", 4) && G.mis_sel < 0) ;
@@ -5816,6 +6061,22 @@ static void exits_panel(struct nk_context *ctx, float row, char *msg, size_t msg
         nk_label_colored(ctx, G.spawns_is, NK_TEXT_LEFT, dim);
         if (jexit_lines(&G.exits, G.mis_sel, e) > 1) nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "%d trigger lines lead there by this", jexit_lines(&G.exits, G.mis_sel, e));
     }
+    {                                           /* m62: its spawns */
+        const JXPair *p = jexit_pair(&G.exits, G.mis_sel, thing_here()->id);
+        const int ex = jexit_of(&G.exits, G.mis_sel, thing_here()->id, 0), leads = 100 * ch + G.exits.mis[G.mis_sel].e[ex].to % 100;
+        if (!p) nk_layout_row_dynamic(ctx, row - 4, 1);
+        if (!p) { if (nk_button_label(ctx, "Add its spawns and camera")) { line_paired(leads, msg, msgn); return; } }
+        else if (p->in >= 0) {
+            nk_layout_row_dynamic(ctx, row - 10, 1);
+            nk_labelf_colored(ctx, NK_TEXT_LEFT, dim, "Its spawns: in %d, out %d; camera %d", p->in, p->out, p->cam);
+            if (G.back_no != leads || G.back_at != p->in) { G.back_no = leads; G.back_at = p->in; G.back_n = is_made(leads) ? way_back(leads, p->in, 0) : 0; }
+            if (G.back_n > 0) nk_layout_row_dynamic(ctx, row - 4, 1);
+            if (G.back_n > 0 && nk_button_label(ctx, "Its way back: to here")) {
+                snprintf(msg, msgn, way_back(leads, p->in, 1) > 0 ? "Mission %04d's way back leads here now, and it's saved." : "Mission %04d can't be written.", leads);
+                G.back_no = -1;
+            }
+        }
+    }
     nk_layout_row_dynamic(ctx, row - 4, 1);
     if (nk_button_label(ctx, "Close this way out")) line_shut(msg, msgn);
 }
@@ -5833,7 +6094,7 @@ static void thing_panel(struct nk_context *ctx, float row, char *msg, size_t msg
     nk_layout_row_dynamic(ctx, row - 6, 1);
     if (kind == JT_EXIT) {
         nk_label(ctx, "Trigger line", NK_TEXT_LEFT);
-        for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) if (strncmp(s, "Leaves", 6)) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
+        for (k = 0; k < 3 && jthing_exit_use(&G.things, G.mis_sel, G.tsel, k, s, sizeof s); k++) if (strncmp(s, "Leaves", 6) && (strncmp(s, "Turns", 5) || jexit_of(&G.exits, G.mis_sel, t->id, 0) < 0)) nk_label_colored(ctx, s, NK_TEXT_LEFT, dim);
         exits_panel(ctx, row, msg, msgn);          /* m59 */
         if (!(t = thing_here())) return;            /* the mission read again */
         nk_layout_row_dynamic(ctx, row - 6, 1);
@@ -7143,6 +7404,7 @@ int s3d_draw(struct nk_context *ctx, SDL_Renderer *ren, float x, float y, float 
         }
     }
     nk_end(ctx);
+    way_follow();                               /* m62 */
     if (G.help) shortcuts_window(ctx, x + cw + 20, y + 40, h - 60, row);   /* m29t: over the view */
     return back;
 }

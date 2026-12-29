@@ -28,6 +28,22 @@ static void write_box(uint8_t *q, int kind, const JZBox *b)
     else { jmf_w32(q + 0x90, (uint32_t)b->what); put(q + 0x94, &b->secs, 1); put(q + 0xA0, b->at, 3); put(q + 0xAC, b->plane, 7); }
 }
 
+void jzone_camera(uint8_t out[204], const JZBox *b) { memset(out, 0, 204); write_box(out, JZ_CAMERA, b); }
+
+void jzone_exit(JZBox *b, const float mid[3], const float way[3], float wide, float past, const float cam[3])
+{
+    const float n[3][3] = { { way[2], 0, -way[0] }, { 0, 1, 0 }, { way[0], 0, way[2] } };
+    const float far[3] = { wide / 2 + 15, 130, past + 10 }, near[3] = { wide / 2 + 15, 20, 165 };
+    int i, k;
+    memset(b, 0, sizeof *b);
+    for (i = 0; i < 3; i++) for (k = 0; k < 3; k++) {
+        b->n[i][k] = n[i][k]; b->p[i][k] = mid[k] + n[i][k] * far[i];
+        b->n[i + 3][k] = -n[i][k]; b->p[i + 3][k] = mid[k] - n[i][k] * near[i];
+    }
+    memcpy(b->at, cam, 12);
+    b->what = JZ_STANDS;
+}
+
 /* where those of a kind are in a file and how many: 0 when it has none (or none that can be read) */
 static int find(const uint8_t *b, size_t n, int kind, uint32_t *off)
 {

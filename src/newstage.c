@@ -116,7 +116,7 @@ static int is_custom(const NSGame *g, const char *stage)
 int ns_make(const NSGame *g, int from, int stage, int blank, char *msg, size_t msgn)
 {
     static const char *const ends[] = { "_.bin", "_t.bin", "_t.dat" };
-    static const float line[12] = { -100, 150, -480, 100, 150, -480, 100, 0, -480, -100, 0, -480 };     /* near the floor's edge behind the start, crossed going off it */
+    static const float line[12] = { -100, 150, -400, 100, 150, -400, 100, 0, -400, -100, 0, -400 };     /* near the floor's edge behind the start, crossed going off it */
     const int custom = is_custom(g, stage_of(g, from)), to = jnm_in_custom(stage), no = ns_free_number(g, from / 100);
     const char *why = NULL;
     char rel[96], nm[24];

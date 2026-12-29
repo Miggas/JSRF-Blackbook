@@ -2,7 +2,7 @@
  * has them in two blocks: 1, its places (44 bytes: kind, 0, where, three
  * angles, where to), and 24, where falling out puts you back (48 bytes, with
  * the planes that do it). The script, the graffiti stops and other missions'
- * exits go by a place's number, so none are added or removed. Many are the
+ * exits go by a place's number, so none are removed, or added but at the end (jnewmis.h). Many are the
  * same spot more than once: those go together. */
 #pragma once
 #include "jmfile.h"
@@ -28,6 +28,7 @@ int  jspot_with(const JSpots *c, int m, int i, int end, int j);     /* is j on t
 int  jspot_use(const JSpots *c, int m, int i, int k, char *out, size_t n);  /* what the game uses it for, line k: 1, or 0 no more */
 /* those of the spot moved there, or turned. One that skates to a place keeps facing it as it did */
 void jspot_move(JSpots *c, int m, int i, int end, const float p[3]);
+void jspot_put(JSpots *c, int m, int i, int end, const float p[3]);      /* it alone */
 void jspot_turn(JSpots *c, int m, int i, float deg);
 /* the missions with the same one: how many; how many have it as m does; all given m's */
 int  jspot_alike(const JSpots *c, int m, int i);
