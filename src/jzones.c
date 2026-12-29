@@ -270,44 +270,6 @@ void jzone_along_turn(JZone *z, const float mid[3], float deg)
 
 /* ---- the missions ---- */
 
-static JZone *alike(const JZones *c, int m, const JZone *as)
-{
-    int i;
-    for (i = 0; i < c->mis[m].n; i++) {
-        JZone *z = &c->mis[m].z[i];
-        if (z->kind == as->kind && z->used && !memcmp(&z->was, &as->was, sizeof z->was)) return z;
-    }
-    return NULL;
-}
-
-int jzone_alike(const JZones *c, int mi, int i)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) n += alike(c, m, &c->mis[mi].z[i]) != NULL;
-    return n;
-}
-
-int jzone_same(const JZones *c, int mi, int i)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        const JZone *z = m == mi ? &c->mis[mi].z[i] : alike(c, m, &c->mis[mi].z[i]);
-        n += z && !memcmp(&z->b, &c->mis[mi].z[i].b, sizeof z->b);
-    }
-    return n;
-}
-
-int jzone_to_all(JZones *c, int mi, int i)
-{
-    const JZone as = c->mis[mi].z[i];
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        JZone *z = alike(c, m, &as);
-        if (z) { z->b = as.b; n++; }
-    }
-    return n;
-}
-
 /* a state: every mission's, one after another (how many never changes) */
 void *jzone_state(const JZones *c)
 {
@@ -325,4 +287,32 @@ void jzone_set_state(JZones *c, const void *state)
     const JZBox *st = (const JZBox *)state;
     int m, i;
     for (m = 0; m < c->nmis; m++) for (i = 0; i < c->mis[m].n; i++) c->mis[m].z[i].b = *st++;
+}
+
+int jzone_spread(JZones *c, int mi, const void *before)
+{
+    const JZMis *a = &c->mis[mi];
+    const JZBox *was = (const JZBox *)before;
+    JZBox *now = (JZBox *)malloc(sizeof *now * (size_t)(a->n + 1));
+    int m, i, k, done = 1;
+    if (!now) return 1;
+    for (i = 0; i < a->n; i++) now[i] = a->z[i].b;
+    for (m = 0; m < mi; m++) was += c->mis[m].n;
+    jzone_set_state(c, before);
+    for (i = 0; i < a->n; i++) a->z[i].b = now[i];
+    for (m = 0; m < c->nmis; m++) {
+        int hit = 0;
+        for (i = 0; m != mi && i < a->n; i++) {
+            if (!memcmp(&now[i], &was[i], sizeof *now)) continue;
+            for (k = 0; k < c->mis[m].n; k++) {     /* the same as read, or as it was before this */
+                JZone *z = &c->mis[m].z[k];
+                if (z->kind != a->z[i].kind || !z->used || (memcmp(&z->was, &a->z[i].was, sizeof z->was) && memcmp(&z->b, &was[i], sizeof z->b))) continue;
+                z->b = now[i]; hit = 1;
+                break;
+            }
+        }
+        done += hit;
+    }
+    free(now);
+    return done;
 }

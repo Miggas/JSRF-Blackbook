@@ -62,7 +62,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m64"
+#define TOOL_VERSION "m65"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -2205,7 +2205,7 @@ static void open_stage(const char *name, int custom)
 }
 
 /* m43: a mission, on its stage (one in Stage/Custom, for some of the story's) */
-static void open_mission(int no)
+static void open_mission(int no, int only)
 {
     char name[16] = "";
     int i;
@@ -2216,20 +2216,20 @@ static void open_mission(int no)
         return;
     }
     open_stage(name, s_stages[i].custom);
-    if (s_stage_view && s3d_is_open() && !s3d_set_mission(no)) {
+    if (s_stage_view && s3d_is_open() && !s3d_set_mission(no, only)) {
         char nm[96];
         snprintf(s_msg, sizeof s_msg, "Mission %04d, %s: %s, on %s.", no, jp_group_name(jp_mission_group(no)), jp_mission_label(no, name, nm, sizeof nm), name);
     }
 }
 
-/* m59: a stage just made: in the lists, and open at its mission */
+/* m59: a stage just made: in the lists, and open, its mission shown */
 static void stage_made(int no)
 {
     char msg[sizeof s_msg];
     snprintf(msg, sizeof msg, "%s", s_msg);
     stage_list();
     mission_list();
-    open_mission(no);
+    open_mission(no, 0);
     snprintf(s_msg, sizeof s_msg, "%s", msg);
 }
 
@@ -2253,7 +2253,7 @@ static void mission_rows(struct nk_context *ctx, float row)
                 nk_layout_row_template_push_dynamic(ctx);
                 nk_layout_row_template_push_static(ctx, 480);
                 nk_layout_row_template_end(ctx);
-                if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel)) open_mission(s_mis[q].no);
+                if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel)) open_mission(s_mis[q].no, 1);
                 {
                     const char *t = jp_stage_title(s_mis[q].stage, 0);
                     if (!t) t = jp_stage_title(s_mis[q].stage, 1);
@@ -2860,7 +2860,7 @@ int main(int argc, char **argv)
         }
         if (shot && getenv("MT_MISSION") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {   /* (tests) m43 */
             static int tried;
-            if (!tried) { tried = 1; open_mission(atoi(getenv("MT_MISSION"))); printf("%s\n", s_msg); if (!s_stage_view) break; }
+            if (!tried) { tried = 1; open_mission(atoi(getenv("MT_MISSION")), !getenv("MT_ALL")); printf("%s\n", s_msg); if (!s_stage_view) break; }
         }
         if (getenv("MT_NEW") && s_nstages > 0 && !SDL_AtomicGet(&s_scan_busy)) {      /* m59 (tests): "MISSION STAGE BLANK", "open", or a stage to delete */
             static int tried;

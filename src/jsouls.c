@@ -53,33 +53,6 @@ static JSl *same_soul(const JSouls *c, int m, int id)
     return NULL;
 }
 
-int jsoul_alike(const JSouls *c, int mi, int i)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) n += same_soul(c, m, c->mis[mi].s[i].id) != NULL;
-    return n;
-}
-
-int jsoul_same(const JSouls *c, int mi, int i)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        const JSl *s = same_soul(c, m, c->mis[mi].s[i].id);
-        n += s && !memcmp(s, &c->mis[mi].s[i], sizeof *s);
-    }
-    return n;
-}
-
-int jsoul_to_all(JSouls *c, int mi, int i)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        JSl *s = same_soul(c, m, c->mis[mi].s[i].id);
-        if (s) { *s = c->mis[mi].s[i]; n++; }
-    }
-    return n;
-}
-
 /* does the line from a to b go through any of the collision */
 static int blocked(const JStage *st, const float a[3], const float b[3])
 {
@@ -196,6 +169,22 @@ void jsoul_set_state(JSouls *c, const void *state)
     const JSl *st = (const JSl *)state;
     int m;
     for (m = 0; m < c->nmis; st += c->mis[m++].n) memcpy(c->mis[m].s, st, sizeof *st * (size_t)c->mis[m].n);
+}
+
+int jsoul_spread(JSouls *c, int mi, const void *before)
+{
+    const JSl *was = (const JSl *)before;
+    int m, i, done = 0;
+    for (m = 0; m < mi; m++) was += c->mis[m].n;
+    for (i = 0; i < c->mis[mi].n; i++) {
+        const JSl now = c->mis[mi].s[i];
+        if (!memcmp(&now, &was[i], sizeof now)) continue;
+        for (m = 0, done = 0; m < c->nmis; m++) {
+            JSl *s = same_soul(c, m, now.id);
+            if (s) { *s = now; done++; }
+        }
+    }
+    return done;
 }
 
 int jsoul_write(const JSouls *c, int mi, const uint8_t *was, size_t n, JMFile *f)

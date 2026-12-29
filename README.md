@@ -14,7 +14,7 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Stages:** the whole stage in 3D, with its rails, collision, shadows, traffic and missions. Move, copy and delete props and pieces of the map, draw new grind rails, and cut openings into walls. Make a new stage, blank, a copy, or from an .obj file, and ways into it.
-- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story or in one mission.
+- **Missions:** all of them, on their stages, with their graffiti, spawns, cans and souls. Add, move and remove graffiti, spray cans, parked cars, the crowd and the fall-out areas, and move the souls, the spawns, the exits with their names, and the cameras, in the whole story (from Stages) or in one mission (from Missions).
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
@@ -48,9 +48,16 @@ The 3D view shows the models that wear the picked texture, or all of the file's 
 
 Pick a stage to open it in 3D. Drag to look around, W A S D to move (Shift is faster), Q and E for down and up. Point at anything to see what it is. **F1** lists every key.
 
-**Props and map pieces.** Click one to pick it; Shift+click picks more pieces of the map. Move it with the mouse (G) or type its place, turn it (`[` and `]`), copy it (Ctrl+D) or delete it (Del). A piece's collision and rails go with it. **+ Touching** and **+ Inside** pick what belongs to it, like a roof's posts.
+**One kind of thing at a time.** The panel has a button for each: **Map**, **Rails**, **Collision**, **Graffiti**, **Cans**, **Souls**, **Spawns**, **Ways out**, **Cameras** and **Traffic** (keys 1 to 9 and 0, in that order). A click picks only what's of that kind, and the panel has only its options. The rest stays in view; **View** hides it.
 
-**Grind rails.** Press **Draw rail** (R), click along surfaces, then **Finish rail**.
+**Where you came from says what changes**, and the line at the top of the panel says it too:
+
+- **From Stages**, a change is made in every story mission that has the same thing: move a spawn, and it's moved in all of them. What's added goes into all of them, and a way out leads to each chapter's own mission of the stage it goes to. What a mission has of its own stays as it is. Test runs, tutorials and versus modes are apart: with one of those shown, the change is for all of its kind.
+- **From Missions**, it's made in that mission only. The map, the rails and the collision are the stage's, the same in all its missions, so their buttons are only there from **Stages**.
+
+**Map: props and map pieces.** Click one to pick it; Shift+click picks more pieces of the map. Move it with the mouse (G) or type its place, turn it (`[` and `]`), copy it (Ctrl+D) or delete it (Del). A piece's collision and rails go with it. **+ Touching** and **+ Inside** pick what belongs to it, like a roof's posts.
+
+**Rails.** Press **Draw a rail** (R), click along surfaces, then **Finish rail**.
 
 To change a rail that's already there, click it. You can then:
 - set what it is (the table below),
@@ -69,15 +76,15 @@ What a rail is:
 
 Some plain railings in the game are marked as half-pipe edges too; without a half-pipe beside them it does nothing.
 
-**Surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one face (a triangle). To paint more at once, set **A click takes** to the surface round it, up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
+**Collision: surfaces.** The game tells what you can skate, wallride or bump into by the type of each surface, not by how it looks. Press **Paint** (F) to see them in colour, pick a type and click: what's white under the mouse becomes that type. A click takes one face (a triangle). To paint more at once, set **A click takes** to the surface round it, up to a sharp edge, or everything joined to it. Alt+click takes the type of what's under the mouse. Only the type changes, not the shape: a flat wall painted Half-pipe is still flat.
 
-**Shape.** What you skate on and bump into is its own set of faces, apart from what you see. **Shape** (H) shows them and changes them:
+**Collision: shape.** What you skate on and bump into is its own set of faces, apart from what you see. **Shape** (H) shows them and changes them:
 
 - Click a face, Shift+click for more, or set **A click takes** to the surface round it. **Delete** (Del) takes them out: what's seen stays, and you go through it.
 - Click a corner of a picked face to move it: with G, Page Up and Page Down, or by typing its place and **Put it there**. Every face that meets there goes along. Only the collision moves.
 - **A box here** puts a box into the wall you clicked, or on the floor. Set its size, turn it with `[` and `]`, move it with G. **Cut it out** makes an opening of it, in what's seen too if that's ticked: **closed** (with a floor, walls, a ceiling and an end), **open** (without the end, to go right through) or **only the hole**. **Make it solid** makes a block of it. Its sides take the look of the ground there, or else of the wall.
 
-For a way to another stage: cut a closed opening into a wall, then in **Select** use look into it and press **Add a way out**.
+For a way to another stage: cut a closed opening into a wall, then choose **Ways out**, look into it and press **Add a way out**.
 
 These changes are saved at once, and can only start with everything else saved. **Undo** takes them back one by one, until you leave the stage. Rails, props and see-through shadows aren't cut.
 
@@ -113,27 +120,25 @@ When you change the map in the other program, import it again and pick the same 
 
 ## Missions
 
-What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. They're under **Mission** in the panel, which also switches between the stage's missions, and is there for a stage opened from **Stages** too.
+What happens on a stage is in its missions, not in the stage. Pick one, by chapter or in the test runs, tutorials and versus modes, to open its stage with the mission's own things on it: graffiti, spawns, exits, spray cans, graffiti souls, cars and the crowd's paths. The list under the panel's buttons switches between the stage's missions. A change is in that mission only; for all of them, open the stage from **Stages**.
 
-**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from, the yellow marks where each spray goes.
+**Graffiti** are the ones the mission has you spray, coloured by size. Every mission of a stage lists all of its graffiti but uses only some: many appear only from chapter 7, and in fights and races there's just the paint already on the walls (grey). Tick **Those not in this mission** to see the rest. Click one to pick it: the white box is where it can be sprayed from, the yellow marks where each spray goes.
 
-- **Add a graffiti**: with nothing picked, choose a size and click a wall. Ctrl+D adds another of the size of the one picked.
+- **Add one**: with nothing picked, choose a size and click a wall. Ctrl+D adds another of the size of the one picked.
 - **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
 - **SS, S, M, L, XL**: another size, in the same place, with as many sprays as that size takes.
 - **Remove** (Del).
 
 Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Its marks go in front of the walls it lands on. Put it where the player can get to: up to about 45 above the ground, it can be sprayed from the ground.
 
-The story's missions each have their own copy of a stage's graffiti, so a change is only in the mission shown: **Do the same in all missions**, **Add it to all missions** and **Remove from all missions** do it for the whole story. A new one appears with the graffiti that most of the stage's missions use. The game's save has room for 77 in each stage; the fullest has 65. A mission that waits for graffiti to be sprayed keeps at least one.
+A new one appears with the graffiti that most of the stage's missions use. The game's save has room for 77 in each stage; the fullest has 65. A mission that waits for graffiti to be sprayed keeps at least one.
 
 **Spray cans** are posts in their colour: yellow gives 1 can, blue 5, and red gives health. Click one to pick it.
 
-- **Add cans**: with nothing picked, choose a colour, then click wherever one goes, as many as you like. Esc or a right click stops. Ctrl+D adds more like the one picked.
+- **Add some**: with nothing picked, choose a colour, then click wherever one goes, as many as you like. Esc or a right click stops. Ctrl+D adds more like the one picked.
 - **Move**: G, then click where it goes; it keeps its height over the ground.
 - **Height** is how far over the ground it is, also while moving one or adding some. Page Up and Page Down change it by 1, or by 10 with Shift. The game's are mostly at 8.
 - **Yellow**, **Blue**, **Red** change what it is, and Del removes it.
-
-These too are only changed in the mission shown. **These cans in all missions** gives its cans to the others that had the same ones: the story's, the test runs' or the versus modes'. Their own changes are replaced by them.
 
 **Graffiti souls** are white crosses. Click one to see which graffiti it gives, by its number in **Graffiti**.
 
@@ -142,17 +147,17 @@ These too are only changed in the mission shown. **These cans in all missions** 
 - **Moving its camera**: C, or a click on the line's big end, then click where it stops; Page Up and Page Down raise and lower it meanwhile. [ and ] turn it, and its direction, how far and how high it stops, and how far it starts can be typed. **Put it where I'm looking from** takes the view's place, and **Look from it** shows what it will see. It always looks at the soul.
 - A soul itself has no direction: the game draws them all the same way round.
 
-A soul is moved in the mission shown; **Put it here in all missions** does it for the others, so it doesn't change place between chapters. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
+From **Missions**, a soul moved is in another place in that mission alone. Souls can't be added or removed: the game has a fixed set for each stage, and counts them.
 
-**Spawns** are green posts, with an arrow the way you face; yellow ones are where you skate to by yourself, on coming in or when turned back at a closed way. Purple ones (**Fall-out warps**) are where falling out puts you back. Point at one to see its number, the one **At spawn** goes by for a way out; click it to see what the game uses it for too.
+**Spawns** are green posts, with an arrow the way you face; yellow ones are where you skate to by yourself, on coming in or when turned back at a closed way. Purple ones, with **Fall-out areas** ticked, are where falling out puts you back. Point at one to see its number, the one **At spawn** goes by for a way out; click it to see what the game uses it for too.
 
 - **Move**: G, then click where it goes. Page Up, Page Down and **Height** raise and lower it. One you come in at has two ends, its place and where it skates to: each is moved apart, and it keeps facing its way.
 - **Turn**: [ and ], **Direction**, or **Face my way** for the way the view looks. **Look from it** goes behind it.
 - Several are often on the same spot, and are moved together.
 
-They're changed in the mission shown; **The same in all missions** does it for the others that have the same one. They can't be added or removed: the game goes by their numbers. A graffiti stop that is moved doesn't take along the spawn you come back at.
+They can't be added or removed: the game goes by their numbers. A graffiti stop that is moved doesn't take along the spawn you come back at.
 
-**Trigger lines** (yellow), **Fall-out warps** (purple), **Parked cars** (blue) and **The crowd** (pink) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
+**Trigger lines** (yellow, in **Ways out**), **Fall-out areas** (purple, in **Spawns**), **Parked cars** (blue) and **The crowd** (pink, both in **Traffic**) are picked with a click too, and moved with G, Page Up, Page Down and [ ].
 
 - **Trigger lines** do something when crossed the way their arrow points: the panel says if one is an exit, and to where, or turns you back. **Crossed facing** is that way; add 180 to turn one round. Its sides can be made longer or shorter, and a picked one's corners moved. They can't be removed: the game goes by their numbers.
 - **Ways out** are trigger lines that lead to another mission. **Leads to** chooses which, of the same chapter, and **At spawn** where you come in. **Add a way out** puts a new one where the middle of the view is, as wide as the space between the walls there, up to 200. **Make it a way out** turns another line into one (what it did before is gone), and **Close this way out** makes it lead nowhere. These save at once; Undo doesn't take them back.
@@ -161,9 +166,9 @@ They're changed in the mission shown; **The same in all missions** does it for t
 - **Parked cars**: **Add a car** when nothing is picked, or Ctrl+D for more like one. **Model** changes which car it is. One put on a slope lies along it.
 - **The crowd**: **Add somebody**, or Ctrl+D. **Who** and **Doing** are the game's own numbers (0 to 5 walk, 6 to 25 mostly stand). Click a point of a picked path to move it, cut it, or add another after it.
 
-What's shown of cars and people is where they are, not their models. **... in all missions** gives all of that kind to the missions that had the same.
+What's shown of cars and people is where they are, not their models.
 
-**Exit names** (green) and **Cameras** (grey) are boxes that work while you're inside them. Click one by its edges, its sides from outside, or its camera. G moves it, Page Up, Page Down, [ and ] too, and its length, width and height can be typed.
+**Exit names** (green, in **Ways out**) and **Cameras** (grey) are boxes that work while you're inside them. Click one by its edges, its sides from outside, or its camera. G moves it, Page Up, Page Down, [ and ] too, and its length, width and height can be typed.
 
 - **Exit names** show the big sign with the name of a place, and an arrow that turns to a point, usually at the way out. The list has the game's signs; the last is the one without an arrow, for a way that's closed. C, or a click on the point, moves where the arrow turns to.
 - **Cameras** show you from a place of their own. One **stands there**, **slides along** a line across from you, **keeps as far from you** wherever you go, or **glides there** in some seconds.
@@ -171,7 +176,7 @@ What's shown of cars and people is where they are, not their models. **... in al
 - The camera or the point goes along with its box unless you untick it.
 - While you're in one camera's box, another's over it does nothing until you've left both.
 
-They're changed in the mission shown; **The same in all missions** does it for the others with the same one. They can't be added or removed: the game goes by their numbers.
+They can't be added or removed: the game goes by their numbers.
 
 ## Sounds and music
 

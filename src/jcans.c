@@ -37,23 +37,6 @@ static int in_list(const JCan *c, int n, int l)
     return q;
 }
 
-/* as many of the same cans in each of their lists, at least half of the longer's */
-static int alike(const JCMission *a, const JCMission *b)
-{
-    int l, i, j;
-    if (a->kind != b->kind || a->nlist != b->nlist || !a->nlist) return 0;
-    for (l = 0; l < a->nlist; l++) {
-        const int na = in_list(a->was, a->nwas, l), nb = in_list(b->was, b->nwas, l);
-        int same = 0;
-        for (i = 0; i < a->nwas; i++) {
-            if (a->was[i].list != l) continue;
-            for (j = 0; j < b->nwas; j++) if (!memcmp(&a->was[i], &b->was[j], sizeof(JCan))) { same++; break; }
-        }
-        if (2 * same < (na > nb ? na : nb)) return 0;
-    }
-    return 1;
-}
-
 int jcan_mission_add(JCans *c, int kind, const uint8_t *b, size_t n)
 {
     JCMission m, *nm = (JCMission *)realloc(c->mis, sizeof m * (size_t)(c->nmis + 1));
@@ -90,8 +73,6 @@ int jcan_mission_add(JCans *c, int kind, const uint8_t *b, size_t n)
         for (i = 0; i < q; i++)
             if (jmf_u32(b + o + COMMAND * i + 16) == PUT_OUT && (j = jmf_u32(b + o + COMMAND * i + 20)) < 32) m.spawned |= 1u << j;
     }
-    for (m.set = 0; m.set < c->nmis && !alike(&m, &c->mis[m.set]); m.set++) ;       /* the first like it */
-    if (m.set < c->nmis) m.set = c->mis[m.set].set;
     c->mis[c->nmis++] = m;
     return 0;
 }
@@ -126,39 +107,6 @@ void jcan_del(JCans *c, int mi, int i)
     m->n--;
 }
 
-int jcan_alike(const JCans *c, int mi)
-{
-    int i, n = 0;
-    for (i = 0; i < c->nmis; i++) n += c->mis[mi].set == c->mis[i].set;
-    return n;
-}
-
-int jcan_same(const JCans *c, int mi)
-{
-    const JCMission *m = &c->mis[mi];
-    int i, n = 0;
-    for (i = 0; i < c->nmis; i++)
-        n += c->mis[i].n == m->n && c->mis[i].set == m->set && !memcmp(c->mis[i].can, m->can, sizeof(JCan) * (size_t)m->n);
-    return n;
-}
-
-int jcan_to_all(JCans *c, int mi)
-{
-    int i, n = 0;
-    for (i = 0; i < c->nmis; i++) {
-        JCMission *m = &c->mis[i];
-        JCan *nc;
-        if (c->mis[mi].set != m->set) continue;
-        n++;
-        if (i == mi || !(nc = (JCan *)malloc(sizeof(JCan) * (size_t)(c->mis[mi].n + 1)))) continue;
-        memcpy(nc, c->mis[mi].can, sizeof(JCan) * (size_t)c->mis[mi].n);
-        free(m->can);
-        m->can = nc;
-        m->n = c->mis[mi].n;
-    }
-    return n;
-}
-
 /* a state: each mission's number of cans, then all their cans */
 void *jcan_state(const JCans *c)
 {
@@ -185,6 +133,44 @@ void jcan_set_state(JCans *c, const void *state)
         memcpy(nc, q, sizeof(JCan) * (size_t)st[i]);
         c->mis[i].n = st[i];
     }
+}
+
+static int same_can(const JCan *a, const JCan *b)
+{
+    int k;
+    for (k = 0; k < 3; k++) if (!(a->p[k] - b->p[k] < 0.1f && b->p[k] - a->p[k] < 0.1f)) return 0;
+    return a->type == b->type;
+}
+static int find_can(const JCMission *m, const JCan *as) { int i; for (i = 0; i < m->n && !same_can(&m->can[i], as); i++) ; return i < m->n ? i : -1; }
+
+/* m65: a change is one can changed, taken out or (at the end) added */
+int jcan_spread(JCans *c, int mi, const void *before)
+{
+    const int *st = (const int *)before;
+    const JCan *was = (const JCan *)(st + c->nmis);
+    const int n0 = st[mi], n1 = c->mis[mi].n;
+    JCan *now = (JCan *)malloc(sizeof *now * (size_t)(n1 + 1)), *nc;
+    int i, m, done = 1;
+    if (!now) return 1;
+    memcpy(now, c->mis[mi].can, sizeof *now * (size_t)n1);
+    for (i = 0; i < mi; i++) was += st[i];
+    jcan_set_state(c, before);                  /* the others from where they were: the last of a run of changes counts */
+    if ((nc = (JCan *)realloc(c->mis[mi].can, sizeof *nc * (size_t)(n1 + 1)))) { c->mis[mi].can = nc; memcpy(nc, now, sizeof *nc * (size_t)n1); c->mis[mi].n = n1; }
+    for (i = 0; i < n0 && i < n1 && !memcmp(&was[i], &now[i], sizeof *now); i++) ;
+    for (m = 0; m < c->nmis; m++) {
+        JCMission *o = &c->mis[m];
+        int k;
+        if (m == mi || o->kind != c->mis[mi].kind) continue;
+        if (n1 > n0) {
+            if (jcan_list(c, m) >= 0 && find_can(o, &now[n1 - 1]) < 0) done += jcan_add(c, m, jcan_list(c, m), now[n1 - 1].p, now[n1 - 1].type) >= 0;
+        } else if (i < n0 && (k = find_can(o, &was[i])) >= 0) {
+            if (n1 < n0) jcan_del(c, m, k);
+            else { memcpy(o->can[k].p, now[i].p, 12); o->can[k].type = now[i].type; }
+            done++;
+        }
+    }
+    free(now);
+    return done;
 }
 
 int jcan_write(JCans *c, int mi, const uint8_t *was, size_t n, JMFile *f)

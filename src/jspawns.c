@@ -241,47 +241,6 @@ static int is_it(const JSpotMis *a, int i, const JSpotMis *b, int k)
     return 1;
 }
 
-static int same(const JSpot *a, const JSpot *b)
-{
-    return (!jspot_has(a, 0) || (near3(a->p, b->p) && !((a->facing - b->facing) & 0xFFFF))) && (!jspot_has(a, 1) || near3(a->to, b->to));
-}
-
-int jspot_alike(const JSpots *c, int mi, int i)
-{
-    int m, k, n = 0;
-    for (m = 0; m < c->nmis; m++)
-        for (k = 0; k < c->mis[m].n; k++) if (is_it(&c->mis[mi], i, &c->mis[m], k)) { n++; break; }
-    return n;
-}
-
-int jspot_same(const JSpots *c, int mi, int i)
-{
-    int m, k, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        int has = 0, all = 1;
-        for (k = 0; k < c->mis[m].n; k++) if (is_it(&c->mis[mi], i, &c->mis[m], k)) { has = 1; all &= same(&c->mis[mi].s[i], &c->mis[m].s[k]); }
-        n += has && all;
-    }
-    return n;
-}
-
-int jspot_to_all(JSpots *c, int mi, int i, int end)
-{
-    JSpotMis *a = &c->mis[mi];
-    int m, k, j;
-    for (j = 0; j < a->n; j++) {
-        if (!jspot_with(c, mi, i, end, j)) continue;
-        for (m = 0; m < c->nmis; m++)
-            for (k = 0; m != mi && k < c->mis[m].n; k++)
-                if (is_it(a, j, &c->mis[m], k) && !same(&a->s[j], &c->mis[m].s[k])) {
-                    JSpot *s = &c->mis[m].s[k];
-                    if (jspot_has(s, 0)) { memcpy(s->p, a->s[j].p, 12); s->facing = a->s[j].facing; }
-                    if (jspot_has(s, 1)) memcpy(s->to, a->s[j].to, 12);
-                }
-    }
-    return jspot_alike(c, mi, i);
-}
-
 /* a state: every mission's, one after another (their numbers never change) */
 void *jspot_state(const JSpots *c)
 {
@@ -299,6 +258,34 @@ void jspot_set_state(JSpots *c, const void *state)
     const JSpot *st = (const JSpot *)state;
     int m;
     for (m = 0; m < c->nmis; st += c->mis[m++].n) memcpy(c->mis[m].s, st, sizeof *st * (size_t)c->mis[m].n);
+}
+
+int jspot_spread(JSpots *c, int mi, const void *before)
+{
+    JSpotMis *a = &c->mis[mi];
+    const JSpot *was = (const JSpot *)before;
+    JSpot *now = (JSpot *)malloc(sizeof *now * (size_t)(a->n + 1));
+    int m, k, j, done = 1;
+    if (!now) return 1;
+    memcpy(now, a->s, sizeof *now * (size_t)a->n);
+    for (m = 0; m < mi; m++) was += c->mis[m].n;
+    jspot_set_state(c, before);                 /* those not changed since as they were then, too */
+    memcpy(a->s, now, sizeof *now * (size_t)a->n);
+    for (m = 0; m < c->nmis; m++) {
+        int hit = 0;
+        for (j = 0; m != mi && j < a->n; j++) {
+            if (!memcmp(&now[j], &was[j], sizeof *now)) continue;
+            for (k = 0; k < c->mis[m].n; k++) if (is_it(a, j, &c->mis[m], k)) {
+                JSpot *s = &c->mis[m].s[k];
+                if (jspot_has(s, 0)) { memcpy(s->p, now[j].p, 12); s->facing = now[j].facing; }
+                if (jspot_has(s, 1)) memcpy(s->to, now[j].to, 12);
+                hit = 1;
+            }
+        }
+        done += hit;
+    }
+    free(now);
+    return done;
 }
 
 int jspot_write(const JSpots *c, int mi, const uint8_t *was, size_t n, JMFile *f)

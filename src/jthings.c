@@ -187,32 +187,14 @@ static int rec_same(const JThing *a, const JThing *b)
     return a->kind != JT_WALKER || (!memcmp(a->rec, b->rec, 3) && !memcmp(a->rec + 8, b->rec + 8, 12));
 }
 
+/* the same things in the same places, whichever lists they're in */
 static int like(const JTSet *a, int i, const JTSet *b, int j)
 {
-    return a->t[i].kind == b->t[j].kind && a->t[i].list == b->t[j].list && a->t[i].n == b->t[j].n && rec_same(&a->t[i], &b->t[j])
-           && !memcmp(pts(a, i), pts(b, j), sizeof(float) * 3 * (size_t)a->t[i].n);
-}
-
-/* how many of a's are in b too: by their order, one after another */
-static int common(const JTSet *a, const JTSet *b, int kind)
-{
-    int i, j = 0, k, n = 0;
-    for (i = 0; i < a->n; i++) {
-        if (a->t[i].kind != kind) continue;
-        for (k = 0; k < b->n; k++) if (like(a, i, b, (j + k) % b->n)) { n++; j = (j + k) % b->n + 1; break; }
-    }
-    return n;
-}
-
-static int kind_n(const JTSet *s, int kind) { int i, n = 0; for (i = 0; i < s->n; i++) n += s->t[i].kind == kind; return n; }
-
-/* do two have mostly the same of a kind, as read */
-static int alike(const JTMis *a, const JTMis *b, int kind)
-{
-    int na, nb;
-    if (a->group != b->group || a->nlist[kind] != b->nlist[kind] || !a->nlist[kind]) return 0;
-    na = kind_n(a->was, kind); nb = kind_n(b->was, kind);
-    return 2 * common(a->was, b->was, kind) > (na > nb ? na : nb) && (kind != JT_EXIT || na == nb);
+    const float *p = pts(a, i), *q = pts(b, j);
+    int k;
+    if (a->t[i].kind != b->t[j].kind || a->t[i].n != b->t[j].n || !rec_same(&a->t[i], &b->t[j])) return 0;
+    for (k = 0; k < 3 * a->t[i].n; k++) if (!(fabsf(p[k] - q[k]) < 0.1f)) return 0;
+    return 1;
 }
 
 int jthing_mission_add(JThings *c, int no, int group, const uint8_t *b, size_t n)
@@ -235,9 +217,6 @@ int jthing_mission_add(JThings *c, int no, int group, const uint8_t *b, size_t n
     }
     m.was = m.now;
     m.was->ref++;
-    for (k = 0; k < JT_KINDS; k++) {            /* the first like it, of each kind */
-        for (m.set[k] = 0; m.set[k] < c->nmis && (c->mis[m.set[k]].set[k] != m.set[k] || !alike(&m, &c->mis[m.set[k]], k)); m.set[k]++) ;
-    }
     c->mis[c->nmis++] = m;
     return 0;
 }
@@ -512,41 +491,6 @@ int jthing_point_del(JThings *c, int mi, int i, int pt)
     return 0;
 }
 
-/* ---- the other missions ---- */
-
-int jthing_alike(const JThings *c, int mi, int kind)
-{
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++) n += c->mis[mi].set[kind] == c->mis[m].set[kind];
-    return n;
-}
-
-int jthing_same(const JThings *c, int mi, int kind)
-{
-    const JTSet *a = c->mis[mi].now;
-    const int na = kind_n(a, kind);
-    int m, n = 0;
-    for (m = 0; m < c->nmis; m++)
-        n += c->mis[mi].set[kind] == c->mis[m].set[kind] && (a == c->mis[m].now || (na == kind_n(c->mis[m].now, kind) && common(a, c->mis[m].now, kind) == na));
-    return n;
-}
-
-int jthing_to_all(JThings *c, int mi, int kind)
-{
-    const JTSet *a = c->mis[mi].now;
-    int m, i, k, n = 0;
-    for (m = 0; m < c->nmis; m++) {
-        JTSet *s;
-        if (c->mis[mi].set[kind] != c->mis[m].set[kind]) continue;
-        n++;
-        if (m == mi || !(s = own(&c->mis[m]))) continue;
-        for (i = k = 0; i < s->n; i++) if (s->t[i].kind != kind) s->t[k++] = s->t[i];
-        s->n = k;
-        for (i = 0; i < a->n; i++) if (a->t[i].kind == kind) set_add(s, &a->t[i], pts(a, i));
-    }
-    return n;
-}
-
 /* ---- undo ---- */
 
 typedef struct { int n; JTSet *s[1]; } State;
@@ -574,6 +518,71 @@ void jthing_state_free(void *state)
     int i;
     for (i = 0; st && i < st->n; i++) set_free(st->s[i]);
     free(st);
+}
+
+/* ---- the other missions ---- */
+
+static int find(const JTSet *a, int i, const JTSet *b)       /* the one like it; of several the same, the one in its place in the list */
+{
+    int k, first = -1;
+    for (k = 0; k < b->n; k++) if (like(a, i, b, k)) { if (b->t[k].list == a->t[i].list && b->t[k].id == a->t[i].id) return k; if (first < 0) first = k; }
+    return first;
+}
+
+int jthing_find(const JThings *c, int mi, int i, int m)
+{
+    return m == mi ? i : find(c->mis[mi].now, i, c->mis[m].now);
+}
+
+static int by_id(const JTSet *s, const JThing *t)
+{
+    int k;
+    for (k = 0; k < s->n && (s->t[k].kind != t->kind || s->t[k].list != t->list || s->t[k].id != t->id); k++) ;
+    return k < s->n ? k : -1;
+}
+
+/* m's list for a new one like now's i: the one that has what the list i is in had; -1 none */
+static int list_there(const JTSet *was, const JThing *t, const JTMis *m)
+{
+    int i, k;
+    for (i = 0; i < was->n; i++) if (was->t[i].kind == t->kind && was->t[i].list == t->list && (k = find(was, i, m->now)) >= 0) return m->now->t[k].list;
+    return t->list < m->nlist[t->kind] && t->list < 32 && (m->out[t->kind] >> t->list & 1) ? t->list : -1;     /* an empty one */
+}
+
+int jthing_spread(JThings *c, int mi, const void *before)
+{
+    const State *st = (const State *)before;
+    JTSet *now = c->mis[mi].now, *was;
+    int m, i, k, done = 1;
+    now->ref++;
+    jthing_set_state(c, before);
+    set_free(c->mis[mi].now); c->mis[mi].now = now;     /* the others as they were: the last of a run of changes counts */
+    was = st->s[mi];
+    for (m = 0; m < c->nmis; m++) {
+        int hit = 0;
+        if (m == mi || c->mis[m].group != c->mis[mi].group) continue;
+        for (i = 0; i < was->n; i++) {          /* changed, or taken out */
+            const int n = by_id(now, &was->t[i]);
+            JTSet *s;
+            if ((n >= 0 && like(was, i, now, n)) || (k = find(was, i, c->mis[m].now)) < 0 || !(s = own(&c->mis[m]))) continue;
+            hit = 1;
+            if (n < 0) { memmove(s->t + k, s->t + k + 1, sizeof *s->t * (size_t)(s->n - k - 1)); s->n--; continue; }
+            if (set_room(s, 0, now->t[n].n)) continue;
+            memcpy(s->p + 3 * s->np, pts(now, n), sizeof(float) * 3 * (size_t)now->t[n].n);
+            s->t[k].at = s->np; s->t[k].n = now->t[n].n;
+            s->np += now->t[n].n;
+            memcpy(s->t[k].rec, now->t[n].rec, sizeof s->t[k].rec);
+        }
+        for (i = 0; i < now->n; i++) {          /* added */
+            JThing t = now->t[i];
+            JTSet *s;
+            if (by_id(was, &t) >= 0 || find(now, i, c->mis[m].now) >= 0 || (t.list = list_there(was, &t, &c->mis[m])) < 0 || !(s = own(&c->mis[m]))) continue;
+            t.id = JT_NEW + c->next++;
+            hit |= !set_add(s, &t, pts(now, i));
+        }
+        done += hit;
+    }
+    return done;
 }
 
 /* ---- writing ---- */

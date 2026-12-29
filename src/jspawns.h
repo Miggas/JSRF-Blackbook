@@ -30,11 +30,8 @@ int  jspot_use(const JSpots *c, int m, int i, int k, char *out, size_t n);  /* w
 void jspot_move(JSpots *c, int m, int i, int end, const float p[3]);
 void jspot_put(JSpots *c, int m, int i, int end, const float p[3]);      /* it alone */
 void jspot_turn(JSpots *c, int m, int i, float deg);
-/* the missions with the same one: how many; how many have it as m does; all given m's */
-int  jspot_alike(const JSpots *c, int m, int i);
-int  jspot_same(const JSpots *c, int m, int i);
-int  jspot_to_all(JSpots *c, int m, int i, int end);
 void *jspot_state(const JSpots *c);                 /* all of them as they are, for jspot_set_state (malloc'd) */
 void jspot_set_state(JSpots *c, const void *st);
+int  jspot_spread(JSpots *c, int m, const void *before);    /* m65: what was changed in m since that state in the others of its group with the same ones: in how many missions it is */
 int  jspot_write(const JSpots *c, int m, const uint8_t *was, size_t n, JMFile *f);  /* into its file; was: as it is now. 0, -1 not as read */
 void jspot_free(JSpots *c);

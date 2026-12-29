@@ -51,13 +51,9 @@ void jzone_cam_turn(JZBox *b, const float mid[3], float deg);           /* round
 void jzone_along(JZone *z, const float d[3]);       /* what goes with the box: its camera, or the point its arrow turns to */
 void jzone_along_turn(JZone *z, const float mid[3], float deg);
 
-/* the missions with the same one as m's i when they were read: how many; how many are still as it is; all given it */
-int  jzone_alike(const JZones *c, int m, int i);
-int  jzone_same(const JZones *c, int m, int i);
-int  jzone_to_all(JZones *c, int m, int i);
-
 void *jzone_state(const JZones *c);                 /* all as they are, for jzone_set_state (malloc'd) */
 void jzone_set_state(JZones *c, const void *st);
+int  jzone_spread(JZones *c, int m, const void *before);    /* m65: what was changed in m since that state in the others with the same ones: in how many missions it is */
 /* m62: the box and camera of a way out, as the game's are: from the middle of its line on the ground, the way it's crossed (level, 1 long), how
  * wide it is, how far past it you go; the camera stands at `cam` */
 void jzone_exit(JZBox *b, const float mid[3], const float way[3], float wide, float past, const float cam[3]);

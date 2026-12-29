@@ -27,7 +27,6 @@ typedef struct { uint32_t off, at, next; int n0, now, nnext, end; } JTList;  /* 
 typedef struct { int spot, what, a; } JTUse;
 typedef struct {
     int no, group;                      /* its number; missions that may have the same: story, test runs ... */
-    int set[JT_KINDS];                  /* the first mission alike */
     uint32_t table[JT_KINDS];
     JTList *list[JT_KINDS]; int nlist[JT_KINDS];
     uint32_t out[JT_KINDS];             /* the lists its script puts out (a bit each) */
@@ -64,14 +63,12 @@ int  jthing_del(JThings *c, int m, int i);
 int  jthing_point_add(JThings *c, int m, int i, int pt);                /* one more on somebody's path, after pt: its number, -1 */
 int  jthing_point_del(JThings *c, int m, int i, int pt);
 
-/* the missions with the same of a kind: how many; how many have them as m does; all given m's */
-int  jthing_alike(const JThings *c, int m, int kind);
-int  jthing_same(const JThings *c, int m, int kind);
-int  jthing_to_all(JThings *c, int m, int kind);
-
 void *jthing_state(JThings *c);                         /* all as they are, for jthing_set_state */
 void jthing_set_state(JThings *c, const void *st);
 void jthing_state_free(void *st);
+/* m65: what was changed in m since that state in the others of its group that had the same: in how many missions it is */
+int  jthing_spread(JThings *c, int m, const void *before);
+int  jthing_find(const JThings *c, int m, int i, int to);    /* mission to's just like m's i; -1 none */
 
 int  jthing_write(JThings *c, int m, const uint8_t *was, size_t n, JMFile *f);  /* into its file; was: as it is now. 0, -1 not as read */
 void jthing_written(JThings *c, int m);
