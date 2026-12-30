@@ -40,7 +40,8 @@ typedef struct {
 typedef struct {
     char file[24];
     int no, set;
-    int *nos, nnos;         /* m66: the numbers of the paints its .dat had when read (NULL: not written yet) */
+    uint8_t *dat0; size_t ndat0;        /* m67: its .dat as read (NULL: not written yet) ... */
+    uint32_t datsum, datnext;           /* ... and the sum of what's there now, and of what's being written */
     int npaint, addfiled;   /* m50: how many paints it was read with; whether its files have new ones */
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; uint32_t at, next; } *list;     /* its entries as read, how many it has now; m50: where it is
@@ -50,9 +51,9 @@ typedef struct {
         int tag;            /* in JGraf.tag (-1: not a graffiti): m46: another one once moved ... */
         int filed;          /* ... than the one its file has */
         uint8_t gone;       /* removed (m43: in this mission) */
-        uint8_t *rec; uint32_t nrec;        /* m47: its paint's record in the .dat, from before the first change to it */
         int tag0;           /* the one it was read as */
-        int list; uint8_t added;            /* m50: the list it's in; a new one: not among those read (at the end of ent) */
+        int into;           /* m67: the list it was put in since, + 1 (0: where it was) */
+        int list; uint8_t added;            /* m50: the list it's in as read; a new one: not among those read (at the end of ent) */
         uint32_t marks0; int nmarks0;       /* m49: where its marks were read, how many fit there */
     } *ent; int nent;
     int need;               /* its script waits for this many sprayed (0: none) ... */
@@ -93,7 +94,11 @@ int  jg_new(JGraf *g, int m, int type, int *list);
 int  jg_add(JGraf *g, int m, int list, int tag);    /* 0, -1 no memory or no such list */
 int  jg_add_all(JGraf *g, int m, int tag);          /* to the missions of its set that don't have it, in mission m's list for it: how many */
 int  jg_set_size(const JGraf *g, int tag);          /* how many missions its set has */
-typedef struct { int tag; uint8_t gone; } JGWas;
+/* m67: whether mission m has it to be sprayed. Out of it: in a list it never brings out, as the game's own, or in none if it brings out all */
+int  jg_can_have(const JGraf *g, int m);            /* whether anything is sprayed there */
+int  jg_have(JGraf *g, int m, int tag, int on);     /* 0, -1 it can't */
+int  jg_elsewhere(const JGraf *g, int m, int tag);  /* it isn't in m but in others of its set, just as this one: how many */
+typedef struct { int tag, into; uint8_t gone; } JGWas;
 JGWas *jg_state(const JGraf *g);                    /* what's removed and what's where, to be put back with jg_set_state (malloc'd) */
 void jg_set_state(JGraf *g, const JGWas *st);
 /* mission m's graffiti as they are now, into its file (jmfile.h); was: as it is now. Removed ones go after each list's end;

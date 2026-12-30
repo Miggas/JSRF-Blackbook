@@ -113,9 +113,7 @@ static void script_read(JGMission *m, const uint8_t *b, size_t n)
 
 static void mission_free(JGMission *m)
 {
-    int k;
-    for (k = 0; k < m->nent; k++) free(m->ent[k].rec);
-    free(m->list); free(m->ent); free(m->nos);
+    free(m->list); free(m->ent); free(m->dat0);
 }
 
 /* m46: the set of a mission none of whose graffiti are where another has them (all of them moved in it, as where
@@ -277,6 +275,9 @@ int jg_paint_add(JGraf *g, int mi, const uint8_t *b, size_t n)
 static int first(int m) { return m < 0 ? 0 : m; }
 static int last(const JGraf *g, int m) { return m < 0 ? g->nmis : m + 1; }
 
+/* m67: the list it's in now */
+static int list_of(const struct JGEnt *e) { return e->into ? e->into - 1 : e->list; }
+static int brought(uint32_t lists, int l) { return l < 32 && (lists >> l & 1); }
 static int is(const JGraf *g, const struct JGEnt *e, int tag) { return e->tag >= 0 && jg_same(g, e->tag, tag); }
 
 static int in_mission(const JGraf *g, const JGMission *m, int tag)
@@ -307,10 +308,9 @@ int jg_use(const JGraf *g, int mi, int tag)
     int k, best = JG_NOT;
     for (k = 0; k < m->nent; k++) {
         const struct JGEnt *e = &m->ent[k];
-        const uint32_t bit = e->list < 32 ? 1u << e->list : 0;
         int u;
         if (e->tag != tag || e->gone) continue;
-        u = !(m->spawned & bit) ? JG_UNUSED : m->locked & bit ? JG_LOCKED : JG_SPRAY;
+        u = !brought(m->spawned, list_of(e)) ? JG_UNUSED : brought(m->locked, list_of(e)) ? JG_LOCKED : JG_SPRAY;
         if (u > best) best = u;
     }
     return best;
@@ -326,7 +326,7 @@ int jg_needed(const JGraf *g, int mi, int tag)
         if (!m->need || !in_mission(g, m, tag)) continue;
         for (k = 0; k < m->nent; k++) {
             const struct JGEnt *e = &m->ent[k];
-            left += e->list < 32 && (m->spawned >> e->list & 1) && e->tag >= 0 && !is(g, e, tag) && !e->gone && (uint32_t)g->tag[e->tag].id >= 3;
+            left += brought(m->spawned, list_of(e)) && e->tag >= 0 && !is(g, e, tag) && !e->gone && (uint32_t)g->tag[e->tag].id >= 3;
         }
         if (left < m->need) return m->no;
     }
@@ -395,8 +395,8 @@ JGWas *jg_state(const JGraf *g)
     for (i = 0; i < g->nmis; i++) n += (size_t)g->mis[i].nent + 1;
     o = st = (JGWas *)malloc(sizeof *st * n);
     for (i = 0; st && i < g->nmis; i++) {
-        o->tag = g->mis[i].nent; o->gone = 0; o++;
-        for (k = 0; k < g->mis[i].nent; k++, o++) { o->tag = g->mis[i].ent[k].tag; o->gone = g->mis[i].ent[k].gone; }
+        o->tag = g->mis[i].nent; o->gone = 0; o->into = 0; o++;
+        for (k = 0; k < g->mis[i].nent; k++, o++) { o->tag = g->mis[i].ent[k].tag; o->gone = g->mis[i].ent[k].gone; o->into = g->mis[i].ent[k].into; }
     }
     return st;
 }
@@ -406,7 +406,7 @@ void jg_set_state(JGraf *g, const JGWas *st)
     int i, k;
     for (i = 0; i < g->nmis; i++) {
         g->mis[i].nent = (st++)->tag;           /* m50: those added since, the last ones, go */
-        for (k = 0; k < g->mis[i].nent; k++, st++) { g->mis[i].ent[k].tag = st->tag; g->mis[i].ent[k].gone = st->gone; }
+        for (k = 0; k < g->mis[i].nent; k++, st++) { g->mis[i].ent[k].tag = st->tag; g->mis[i].ent[k].gone = st->gone; g->mis[i].ent[k].into = st->into; }
     }
 }
 
@@ -435,20 +435,83 @@ int jg_add(JGraf *g, int mi, int list, int tag)
     return 0;
 }
 
+/* m50: m's list for one more: to be sprayed there, and brought out (or shown) in most of the missions; then the longest. -1 none */
+static int spray_list(const JGraf *g, const JGMission *m)
+{
+    int i, k, l, best = -1, bm = 0, bn = 0;
+    for (l = 0; l < m->nlist && l < 32; l++) {
+        int nm = 0, n = 0;
+        if (!brought(m->spawned & ~m->locked, l)) continue;
+        for (i = 0; i < g->nmis; i++) nm += g->mis[i].set == m->set && brought(g->mis[i].spawned, l);
+        for (k = 0; k < m->nent; k++) n += list_of(&m->ent[k]) == l;
+        if (best < 0 || nm > bm || (nm == bm && n > bn)) { best = l; bm = nm; bn = n; }
+    }
+    return best;
+}
+
+/* m66: whether another there has either of its numbers */
+static int clash(const JGraf *g, const JGMission *m, int tag)
+{
+    const JTag *t = &g->tag[tag];
+    int k;
+    for (k = 0; k < m->nent; k++) {
+        const JTag *o = m->ent[k].tag < 0 ? NULL : &g->tag[m->ent[k].tag];
+        if (o && !is(g, &m->ent[k], tag) && (o->dat == t->dat || (t->id >= 0 && o->id == t->id))) return 1;
+    }
+    return 0;
+}
+
+int jg_elsewhere(const JGraf *g, int mi, int tag)
+{
+    int i, k, n = 0;
+    if (g->tag[tag].set != g->mis[mi].set || in_mission(g, &g->mis[mi], tag)) return 0;
+    for (i = 0; i < g->nmis; i++) for (k = 0; k < g->mis[i].nent; k++) n += g->mis[i].ent[k].tag == tag && !g->mis[i].ent[k].gone;
+    for (k = 0; n && k < g->ntag; k++) {                /* of those moved apart, the one most have */
+        int q = 0, e;
+        if (k == tag || !jg_same(g, k, tag)) continue;
+        for (i = 0; i < g->nmis; i++) for (e = 0; e < g->mis[i].nent; e++) q += g->mis[i].ent[e].tag == k && !g->mis[i].ent[e].gone;
+        if (q > n || (q == n && k < tag)) return 0;
+    }
+    return n;
+}
+
+int jg_can_have(const JGraf *g, int mi) { return spray_list(g, &g->mis[mi]) >= 0; }
+
+int jg_have(JGraf *g, int mi, int tag, int on)
+{
+    JGMission *m = &g->mis[mi];
+    int k, l, spare = -1, n = 0, best = spray_list(g, m);
+    if (best < 0) return -1;
+    for (l = 0; l < m->nlist; l++) if (!brought(m->spawned, l) && (spare < 0 || m->list[l].n > m->list[spare].n)) spare = l;
+    for (k = 0; k < m->nent; k++) {
+        struct JGEnt *e = &m->ent[k];
+        if (!is(g, e, tag)) continue;
+        n++;
+        if (on) {
+            e->gone = 0; e->tag = tag;
+            if (!brought(m->spawned, list_of(e))) e->into = brought(m->spawned, e->list) ? 0 : best + 1;
+        } else if (!brought(m->spawned, e->list)) e->into = 0;      /* back where it was */
+        else if (spare >= 0) e->into = spare + 1;
+        else e->gone = 1;
+    }
+    if (!on || n) return 0;
+    return clash(g, m, tag) ? -1 : jg_add(g, mi, best, tag);
+}
+
 int jg_add_all(JGraf *g, int mi, int tag)
 {
     int i, k, list = -1, n = 0;
-    for (k = 0; k < g->mis[mi].nent; k++) if (is(g, &g->mis[mi].ent[k], tag)) list = g->mis[mi].ent[k].list;
+    for (k = 0; k < g->mis[mi].nent; k++) if (is(g, &g->mis[mi].ent[k], tag)) list = list_of(&g->mis[mi].ent[k]);
     for (i = 0; i < g->nmis; i++) {
         JGMission *m = &g->mis[i];
         if (m->set != g->tag[tag].set || in_mission(g, m, tag)) continue;
         for (k = 0; k < m->nent; k++) if (is(g, &m->ent[k], tag)) break;
-        if (k == m->nent) {                     /* m66: another there with either of its numbers: not into that one */
-            for (k = 0; k < m->nent && (m->ent[k].tag < 0 || (g->tag[m->ent[k].tag].dat != g->tag[tag].dat && (g->tag[tag].id < 0 || g->tag[m->ent[k].tag].id != g->tag[tag].id))); k++) ;
-            if (k < m->nent) continue;
-        }
+        if (k == m->nent && clash(g, m, tag)) continue;
         if (k < m->nent) { m->ent[k].tag = tag; m->ent[k].gone = 0; n++; }     /* it was removed there */
-        else n += !jg_add(g, i, list, tag);
+        else {
+            const int own = brought(m->spawned, list) ? -1 : spray_list(g, m);     /* m67: one it brings out */
+            n += !jg_add(g, i, own < 0 ? list : own, tag);
+        }
     }
     return n;
 }
@@ -478,17 +541,9 @@ int jg_new(JGraf *g, int mi, int type, int *list)
     static const float w[5] = { 8, 10, 26, 48, 96 }, h[5] = { 16, 20, 35, 48, 48 };
     const JGMission *m = &g->mis[mi];
     uint8_t used[TAGS] = { 0 };
-    int i, k, l, best = -1, bm = 0, bn = 0, id = -1, dat = 0, like = -1;
+    int i, k, best = spray_list(g, m), id = -1, dat = 0, like = -1;
     JTag t, *nt;
     float *q;
-    /* the list: to be sprayed here, and brought out (or shown) in most of the missions; then the longest */
-    for (l = 0; l < m->nlist && l < 32; l++) {
-        int nm = 0, n = 0;
-        if (!((m->spawned & ~m->locked) >> l & 1)) continue;
-        for (i = 0; i < g->nmis; i++) nm += g->mis[i].set == m->set && (g->mis[i].spawned >> l & 1);
-        for (k = 0; k < m->nent; k++) n += m->ent[k].list == l;
-        if (best < 0 || nm > bm || (nm == bm && n > bn)) { best = l; bm = nm; bn = n; }
-    }
     if (best < 0 || m->set < 0) return -1;
     /* its numbers: in the save (none in the sets that aren't kept there), and in the .dat: free in all of the set's missions */
     for (i = 0; i < g->nmis; i++) {
@@ -614,6 +669,15 @@ static int put_paint(struct Grow *f, const JTag *t)
     return 0;
 }
 
+/* the .dat's sum, to tell whether something else changed it since */
+static uint32_t sum_of(const uint8_t *b, size_t n)
+{
+    uint32_t h = 2166136261u;
+    size_t i;
+    for (i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h ^ (uint32_t)n;
+}
+
 int jg_write_paint(JGraf *g, int mi, const uint8_t *b, size_t n, uint8_t **out, size_t *outn)
 {
     JGMission *m = &g->mis[mi];
@@ -623,49 +687,46 @@ int jg_write_paint(JGraf *g, int mi, const uint8_t *b, size_t n, uint8_t **out, 
     uint32_t nv = 0, ni = 0;
     uint8_t *w;
     int k, done = 0;
-    if (!m->nos) {                                      /* m66: the first time, it's as it was read */
-        for (from = 0; !paint_next(b, n, &o, &p); from = o) m->nnos++;
-        if (!(m->nos = (int *)malloc(sizeof(int) * (size_t)(m->nnos + 1)))) { m->nnos = 0; goto fail; }
-        for (o = 0, k = 0; k < m->nnos && !paint_next(b, n, &o, &p); k++) m->nos[k] = p.no;
-        o = 0;
-    }
-    for (from = 0; !paint_next(b, n, &o, &p); from = o) {
-        struct JGEnt *e = NULL;
+    if (!m->dat0) {                                     /* m67: the first time, it's as it was read: always made from that */
+        if (!(m->dat0 = (uint8_t *)malloc(n + 1))) return -1;
+        memcpy(m->dat0, b, n);
+        m->ndat0 = n;
+    } else if (sum_of(b, n) != m->datsum) return -1;    /* another than was written */
+    m->datnext = m->datsum = sum_of(b, n);
+    for (from = 0; !paint_next(m->dat0, m->ndat0, &o, &p); from = o) {
+        const struct JGEnt *e = NULL;
         const JTag *was;
-        for (k = 0; k < m->nnos && m->nos[k] != p.no; k++) ;
-        if (k == m->nnos) continue;                     /* m50: a new one's, from the last save: put again below */
+        for (k = 0; k < m->nent && !(m->ent[k].added && !m->ent[k].gone && g->tag[m->ent[k].tag].dat == p.no); k++) ;
+        if (k < m->nent) continue;                      /* m67: one that was taken out of the mission before, and is back: put below */
         for (k = 0; k < m->nent && !e; k++)
-            if (!m->ent[k].added && m->ent[k].tag != m->ent[k].filed && g->tag[m->ent[k].tag].dat == p.no) e = &m->ent[k];
+            if (!m->ent[k].added && m->ent[k].tag != m->ent[k].tag0 && g->tag[m->ent[k].tag].dat == p.no) e = &m->ent[k];
         if (!e) {
             if (!(w = grow(&f, p.size))) goto fail;
-            memcpy(w, b + from, p.size);
+            memcpy(w, m->dat0 + from, p.size);
             continue;
         }
-        was = &g->tag[e->filed];
-        if (was->nmodel != p.size - MODEL || memcmp(was->model, b + from + MODEL, was->nmodel)) goto fail;   /* another paint than the one shown */
-        if (!e->rec) {
-            if (!(e->rec = (uint8_t *)malloc(p.size))) goto fail;
-            memcpy(e->rec, b + from, p.size);
-            e->nrec = p.size;
-        }
-        if (e->tag == e->tag0) {
-            if (!(w = grow(&f, e->nrec))) goto fail;
-            memcpy(w, e->rec, e->nrec);
-        } else if (put_paint(&f, &g->tag[e->tag])) goto fail;
+        was = &g->tag[e->tag0];
+        if (was->nmodel != p.size - MODEL || memcmp(was->model, m->dat0 + from + MODEL, was->nmodel)) goto fail;   /* another paint than the one shown */
+        if (put_paint(&f, &g->tag[e->tag])) goto fail;
         done++;
     }
-    if (done != nmoved(m)) goto fail;
+    for (k = 0; k < m->nent; k++) done -= !m->ent[k].added && m->ent[k].tag != m->ent[k].tag0;
+    if (done) goto fail;
     for (k = 0; k < m->nent; k++) if (m->ent[k].added && !m->ent[k].gone && put_paint(&f, &g->tag[m->ent[k].tag])) goto fail;
     for (o = 0; o < f.n && !paint_next(f.b, f.n, &o, &p); ) { nv += p.nv; ni += p.ni; }
     if (nv >= 0x10000 || ni >= 0x40000) goto fail;      /* the game puts all of a mission's in one buffer */
-    if (!(w = grow(&f, n - from + 1))) goto fail;
-    memcpy(w, b + from, n - from);
+    if (!(w = grow(&f, m->ndat0 - from + 1))) goto fail;
+    memcpy(w, m->dat0 + from, m->ndat0 - from);
     *out = f.b; *outn = f.n - 1;
+    m->datnext = sum_of(f.b, *outn);
     return *outn != n || memcmp(f.b, b, n) != 0;
 fail:
     free(f.b);
     return -1;
 }
+
+/* m50, m67: one that l has now and didn't have when read */
+static int comes(const struct JGEnt *e, int l) { return !e->gone && list_of(e) == l && (e->added || e->list != l); }
 
 int jg_write(JGraf *g, int mi, const uint8_t *was, size_t n, JMFile *f)
 {
@@ -700,12 +761,12 @@ int jg_write(JGraf *g, int mi, const uint8_t *was, size_t n, JMFile *f)
         for (pass = 0; pass < 2; pass++)
             for (k = 0; k < li->n; k++) {
                 const struct JGEnt *e = &m->ent[li->first + k];
-                if (e->gone != pass) continue;
+                if ((e->gone || list_of(e) != l) != pass) continue;
                 memcpy(f->b + at, e->b, ENTRY);
                 at += ENTRY;
                 now += !pass;
             }
-        for (k = 0; k < m->nent; k++) more += m->ent[k].added && !m->ent[k].gone && m->ent[k].list == l;
+        for (k = 0; k < m->nent; k++) more += comes(&m->ent[k], l);
         li->next = li->off;
         if (more) {                                     /* m50: with the new ones it's longer: a copy, after the rest */
             if (!(at = jmf_tail(f, ENTRY * (size_t)(now + more)))) return -1;
@@ -713,7 +774,7 @@ int jg_write(JGraf *g, int mi, const uint8_t *was, size_t n, JMFile *f)
             memcpy(f->b + at, f->b + li->off, ENTRY * (size_t)now);
             at += ENTRY * (uint32_t)now;
             for (k = 0; k < m->nent; k++)
-                if (m->ent[k].added && !m->ent[k].gone && m->ent[k].list == l) { memcpy(f->b + at, m->ent[k].b, ENTRY); at += ENTRY; }
+                if (comes(&m->ent[k], l)) { memcpy(f->b + at, m->ent[k].b, ENTRY); at += ENTRY; }
         }
         w32(f->b + m->lists + 8 * l, li->next);
         w32(f->b + m->lists + 8 * l + 4, (uint32_t)(now + more));
@@ -729,9 +790,10 @@ void jg_written(JGraf *g, int mi)
     for (l = 0; l < m->nlist; l++) { m->list[l].now = 0; m->list[l].at = m->list[l].next; }
     for (k = 0; k < m->nent; k++) {
         m->ent[k].filed = m->ent[k].tag;
-        m->list[m->ent[k].list].now += !m->ent[k].gone;
+        m->list[list_of(&m->ent[k])].now += !m->ent[k].gone;
     }
     m->addfiled = nadded(m) > 0;
+    m->datsum = m->datnext;
 }
 
 void jg_free(JGraf *g)

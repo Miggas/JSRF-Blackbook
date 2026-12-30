@@ -131,6 +131,7 @@ What happens on a stage is in its missions, not in the stage. Pick one, by chapt
 - **Move** (G): it follows the mouse over walls and floors, facing as they do. Click to drop it; right click puts it back. Drag to look around meanwhile. `[` and `]` turn it, Page Up and Down slide it.
 - **SS, S, M, L, XL**: another size, in the same place, with as many sprays as that size takes.
 - **Remove** (Del).
+- **In mission ...**: ticked when the picked one is in the mission shown. Untick it to take it out of that mission alone, also from **Stages**; tick it to put it back, or to give the mission one of **Those not in this mission**. It has the same place and size as in the others. Pick another mission in the list and it stays picked. Fights and races, where nothing is sprayed, don't have the tick.
 - **Put it in all**, from **Stages**: for one that only some of the missions have. One that a single mission has, as it was added there, goes into all of them by itself when it's changed from **Stages**.
 
 Its paint is cut to fit where it lands, as the game's own are: over ledges, signs and pipes, round corners and curves, and only where there's a wall. The panel says how much of it has none, and it's red when that's most of it. It doesn't go on props, which can be knocked over. A graffiti stop only goes on flat ground. Its marks go in front of the walls it lands on. Put it where the player can get to: up to about 45 above the ground, it can be sprayed from the ground.

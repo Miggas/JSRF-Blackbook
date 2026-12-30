@@ -123,6 +123,7 @@ static struct {
     int gnew;                              /* m50: a new one: nowhere yet till ggrab is 2 */
     JGSpot gspot; float groll;             /* where it's put now, how far it was turned meanwhile */
     uint8_t *ghere;                        /* m43: what the mission shown does with each (JG_), 0 the ones not drawn */
+    int gkept;                             /* m67: the picked one, shown though not in the mission (-1 none) */
     int gunused, nunused;                  /* m44: those it lists and never brings out: drawn too, how many */
     int mistab;                            /* opened from the Missions tab: changes are that mission's alone */
     int edit, *lit[2];                     /* m65: what's edited (ED_); what that made be shown, not shown before */
@@ -3231,11 +3232,13 @@ static void graf_refresh(void)                  /* the mission shown, or its gra
     G.ghere = nh;
     for (G.nunused = i = 0; i < G.graf.ntag; i++) {
         G.ghere[i] = (uint8_t)(m >= 0 ? jg_use(&G.graf, m, i) : JG_NOT);
-        if (G.ghere[i] == JG_UNUSED) { G.nunused++; if (!G.gunused) G.ghere[i] = JG_NOT; }
+        if (!G.ghere[i] && m >= 0 && jg_elsewhere(&G.graf, m, i)) G.ghere[i] = JG_UNUSED;      /* m67: taken out of this one */
+        if (G.ghere[i] == JG_UNUSED) { G.nunused++; if (!G.gunused && i != G.gsel) G.ghere[i] = JG_NOT; }      /* the picked one stays, to be put back */
     }
     if (G.gsel >= 0 && G.gsel < G.graf.ntag && !G.ghere[G.gsel])    /* m46: moved, or its move undone: still the one picked */
         for (i = 0; i < G.graf.ntag; i++) if (G.ghere[i] && jg_same(&G.graf, i, G.gsel)) { G.gsel = i; break; }
     if (G.gsel >= G.graf.ntag || (G.gsel >= 0 && !G.ghere[G.gsel])) G.gsel = -1;
+    G.gkept = G.gsel >= 0 && G.ghere[G.gsel] == JG_UNUSED ? G.gsel : -1;
     G.need = 1;
 }
 
@@ -3257,8 +3260,7 @@ static void mis_pick(int k)                     /* mission k of the stage's show
     if (G.zgrab) zone_ungrab();
     G.csel = G.cnew = G.usel = G.qsel = G.tsel = G.zsel = -1;
     G.mis_sel = k;
-    G.gsel = -1;
-    graf_refresh();
+    graf_refresh();                             /* m67: the graffiti picked stays so, if it's one of the stage's there too */
 }
 
 /* the stage's missions read and shown: the first time with what's most used */
@@ -3372,6 +3374,7 @@ static int graf_begin(char *msg, size_t msgn)
     struct Undo *u;
     int to, m = graf_mis();
     if (!graf_on() || G.ggrab || m < 0 || G.gsel < 0 || G.gsel >= G.graf.ntag || !G.ghere[G.gsel]) return -1;
+    if (!jg_here(&G.graf, m, G.gsel)) { snprintf(msg, msgn, "It isn't in mission %04d: tick it first, or choose a mission that has it.", G.misno[G.mis_sel]); return -1; }     /* m67 */
     if (jg_spot(&G.graf, G.gsel, &G.gspot)) {
         snprintf(msg, msgn, "Can't move it: its paint isn't in the mission's .dat file, or that file is missing.");
         return -1;
@@ -3504,6 +3507,31 @@ static void graf_new(int type, char *msg, size_t msgn)
     G.gnew = G.ggrab = 1;
     graf_refresh();
     snprintf(msg, msgn, "Click a wall to put it there. Right click or Esc cancels.");
+}
+
+/* m67: the picked one in the mission shown, or out of it; the others keep it as they have it */
+static void graf_have(int on, char *msg, size_t msgn)
+{
+    const int m = graf_mis();
+    struct Undo *u;
+    int no;
+    if (G.ggrab || G.gsel < 0 || m < 0) return;
+    if (!on && (no = jg_needed(&G.graf, m, G.gsel)) >= 0) {
+        snprintf(msg, msgn, "Mission %04d waits for graffiti to be sprayed, and needs this one: put another in it first.", no);
+        return;
+    }
+    if (on && jg_spot(&G.graf, G.gsel, &G.gspot)) { snprintf(msg, msgn, "Its paint couldn't be read (the missions' .dat files): it can't be put here."); return; }
+    u = undo_new();
+    if (!(u->graf = jg_state(&G.graf))) return;
+    G.nundo++;
+    if (jg_have(&G.graf, m, G.gsel, on)) {
+        undo_free(u); memset(u, 0, sizeof *u); G.nundo--;
+        snprintf(msg, msgn, "It can't be put in mission %04d.", G.misno[G.mis_sel]);
+        return;
+    }
+    graf_refresh();
+    snprintf(msg, msgn, on ? "It's in mission %04d now. Save to keep it." : "It's out of mission %04d; the others keep theirs. Save to keep it.", G.misno[G.mis_sel]);
+    G.gdirty = 1; G.leave_ask = 0;
 }
 
 /* m66: the picked one put in the stage's other missions, those it was added without or removed from */
@@ -5737,6 +5765,9 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
                 printf("\n");
             }
         else if (sscanf(tok, "gdel %d", &k) == 1) graf_remove(k, msg, msgn);
+        else if (sscanf(tok, "gid %d", &k) == 1) { G.gunused = 1; graf_refresh(); for (j = 0; j < G.graf.ntag; j++) if (G.ghere && G.graf.tag[j].id == k && G.graf.tag[j].set == 0 && G.ghere[j]) G.gsel = j; }     /* by its number */
+        else if (sscanf(tok, "ghave %d", &k) == 1) graf_have(k, msg, msgn);
+        else if (sscanf(tok, "gmis %d", &k) == 1) { for (j = 0; j < G.nmis; j++) if (G.misno[j] == k) { mis_pick(j); break; } }
         else if (!strncmp(tok, "gall", 4)) graf_everywhere(msg, msgn);
         else if (!strncmp(tok, "every", 5)) G.mistab = 0;       /* m65: as opened from Stages */
         else if (!strncmp(tok, "only", 4)) G.mistab = 1;
@@ -6917,8 +6948,16 @@ static void graf_panel(struct nk_context *ctx, float row, char *msg, size_t msgn
         const int g = G.gsel;
         nk_layout_row_dynamic(ctx, row - 6, 1);
         nk_label(ctx, graf_text(g, t, sizeof t), NK_TEXT_LEFT);
-        if (G.ghere[G.gsel] != JG_SPRAY)            /* m44 */
-            nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Doesn't appear in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
+        if (G.ghere[G.gsel] == JG_LOCKED || !jg_can_have(&G.graf, graf_mis()))      /* m44 */
+            nk_label_colored(ctx, G.ghere[G.gsel] == JG_LOCKED ? "Can't be sprayed in this mission" : "Nothing is sprayed in this mission", NK_TEXT_LEFT, nk_rgb(230, 170, 90));
+        else if (!G.gnew) {                         /* m67 */
+            int on = G.ghere[G.gsel] == JG_SPRAY;
+            const int was = on;
+            snprintf(t, sizeof t, "In mission %04d", G.misno[G.mis_sel]);
+            check(ctx, t, &on);
+            if (on != was) graf_have(on, msg, msgn);
+            if (G.gsel < 0) return;
+        }
         if (G.graf.tag[g].type < 5) {               /* m49 */
             int k;
             nk_layout_row_dynamic(ctx, row - 4, 5);
@@ -6956,6 +6995,7 @@ static void graf_panel(struct nk_context *ctx, float row, char *msg, size_t msgn
         for (k = 0; k < 5; k++) if (nk_button_label(ctx, jg_type[k])) graf_new(k, msg, msgn);
     } else hint(ctx, row, "None can be added in this mission");
     if (!graf_on()) return;
+    if (G.gkept >= 0) graf_refresh();           /* m67: no longer picked: hidden, if they are */
     nk_layout_row_dynamic(ctx, row - 8, 1);
     nk_labelf(ctx, NK_TEXT_LEFT, "%d to spray in this mission", graf_count(-1, JG_SPRAY));
     for (k = 0; k < 6 && G.showgraf; k++) {  /* each size, with its colour */
