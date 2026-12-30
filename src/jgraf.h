@@ -40,6 +40,7 @@ typedef struct {
 typedef struct {
     char file[24];
     int no, set;
+    int *nos, nnos;         /* m66: the numbers of the paints its .dat had when read (NULL: not written yet) */
     int npaint, addfiled;   /* m50: how many paints it was read with; whether its files have new ones */
     uint32_t lists; int nlist;
     struct JGList { uint32_t off; int first, n, now; uint32_t at, next; } *list;     /* its entries as read, how many it has now; m50: where it is

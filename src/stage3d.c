@@ -3394,7 +3394,7 @@ static void graf_changed(const char *what, char *msg, size_t msgn)
 {
     if (in_all()) {
         jg_put(&G.graf, -1, G.gsel);
-        if (G.gnew) jg_add_all(&G.graf, graf_mis(), G.gsel);
+        if (G.gnew || jg_here(&G.graf, -1, G.gsel) == 1) jg_add_all(&G.graf, graf_mis(), G.gsel);     /* m66: one added in this mission alone, too */
     }
     snprintf(msg, msgn, "%s %s. Save to keep it.", what, in_which(in_all() ? jg_here(&G.graf, -1, G.gsel) : 1));
     G.gdirty = 1; G.leave_ask = 0;
@@ -3504,6 +3504,21 @@ static void graf_new(int type, char *msg, size_t msgn)
     G.gnew = G.ggrab = 1;
     graf_refresh();
     snprintf(msg, msgn, "Click a wall to put it there. Right click or Esc cancels.");
+}
+
+/* m66: the picked one put in the stage's other missions, those it was added without or removed from */
+static void graf_everywhere(char *msg, size_t msgn)
+{
+    struct Undo *u;
+    int n;
+    if (G.ggrab || G.gsel < 0 || graf_mis() < 0) return;
+    if (jg_spot(&G.graf, G.gsel, &G.gspot)) { snprintf(msg, msgn, "Its paint isn't in the mission's .dat file, or that file is missing."); return; }
+    u = undo_new();
+    if (!(u->graf = jg_state(&G.graf))) return;
+    G.nundo++;
+    n = jg_add_all(&G.graf, graf_mis(), G.gsel);
+    snprintf(msg, msgn, "Added to %d more mission%s. Save to keep it.", n, n == 1 ? "" : "s");
+    G.gdirty = 1; G.leave_ask = 0;
 }
 
 /* m49: the picked one made another size, where it is */
@@ -5722,6 +5737,7 @@ void s3d_test_edit(const char *script, char *msg, size_t msgn)
                 printf("\n");
             }
         else if (sscanf(tok, "gdel %d", &k) == 1) graf_remove(k, msg, msgn);
+        else if (!strncmp(tok, "gall", 4)) graf_everywhere(msg, msgn);
         else if (!strncmp(tok, "every", 5)) G.mistab = 0;       /* m65: as opened from Stages */
         else if (!strncmp(tok, "only", 4)) G.mistab = 1;
         else if (!strncmp(tok, "graffiti", 8)) {
@@ -6922,7 +6938,16 @@ static void graf_panel(struct nk_context *ctx, float row, char *msg, size_t msgn
         if (nk_button_label(ctx, "Turn left ([)")) graf_nudge(15, 0, msg, msgn);
         if (nk_button_label(ctx, "Turn right (])")) graf_nudge(-15, 0, msg, msgn);
         nk_layout_row_dynamic(ctx, row - 4, 1);
-        if (nk_button_label(ctx, "Remove (Del)")) graf_remove(g, msg, msgn);
+        if (nk_button_label(ctx, "Remove (Del)")) { graf_remove(g, msg, msgn); return; }
+        if (in_all() && !G.ggrab && G.gsel >= 0) {      /* m66 */
+            const int has = jg_here(&G.graf, -1, G.gsel), of = jg_set_size(&G.graf, G.gsel);
+            if (has < of) {
+                hint(ctx, row, has == 1 ? "Only in this mission" : "Not in all of the missions");
+                nk_layout_row_dynamic(ctx, row - 4, 1);
+                snprintf(t, sizeof t, "Put it in all %d", of);
+                if (nk_button_label(ctx, t)) graf_everywhere(msg, msgn);
+            }
+        }
         return;
     }
     if (graf_on() && graf_mis() >= 0) {         /* m50 */

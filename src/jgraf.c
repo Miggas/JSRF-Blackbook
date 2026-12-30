@@ -115,7 +115,7 @@ static void mission_free(JGMission *m)
 {
     int k;
     for (k = 0; k < m->nent; k++) free(m->ent[k].rec);
-    free(m->list); free(m->ent);
+    free(m->list); free(m->ent); free(m->nos);
 }
 
 /* m46: the set of a mission none of whose graffiti are where another has them (all of them moved in it, as where
@@ -443,6 +443,10 @@ int jg_add_all(JGraf *g, int mi, int tag)
         JGMission *m = &g->mis[i];
         if (m->set != g->tag[tag].set || in_mission(g, m, tag)) continue;
         for (k = 0; k < m->nent; k++) if (is(g, &m->ent[k], tag)) break;
+        if (k == m->nent) {                     /* m66: another there with either of its numbers: not into that one */
+            for (k = 0; k < m->nent && (m->ent[k].tag < 0 || (g->tag[m->ent[k].tag].dat != g->tag[tag].dat && (g->tag[tag].id < 0 || g->tag[m->ent[k].tag].id != g->tag[tag].id))); k++) ;
+            if (k < m->nent) continue;
+        }
         if (k < m->nent) { m->ent[k].tag = tag; m->ent[k].gone = 0; n++; }     /* it was removed there */
         else n += !jg_add(g, i, list, tag);
     }
@@ -619,10 +623,17 @@ int jg_write_paint(JGraf *g, int mi, const uint8_t *b, size_t n, uint8_t **out, 
     uint32_t nv = 0, ni = 0;
     uint8_t *w;
     int k, done = 0;
+    if (!m->nos) {                                      /* m66: the first time, it's as it was read */
+        for (from = 0; !paint_next(b, n, &o, &p); from = o) m->nnos++;
+        if (!(m->nos = (int *)malloc(sizeof(int) * (size_t)(m->nnos + 1)))) { m->nnos = 0; goto fail; }
+        for (o = 0, k = 0; k < m->nnos && !paint_next(b, n, &o, &p); k++) m->nos[k] = p.no;
+        o = 0;
+    }
     for (from = 0; !paint_next(b, n, &o, &p); from = o) {
         struct JGEnt *e = NULL;
         const JTag *was;
-        if (p.no >= m->npaint) continue;                /* m50: a new one's, from the last save: put again below */
+        for (k = 0; k < m->nnos && m->nos[k] != p.no; k++) ;
+        if (k == m->nnos) continue;                     /* m50: a new one's, from the last save: put again below */
         for (k = 0; k < m->nent && !e; k++)
             if (!m->ent[k].added && m->ent[k].tag != m->ent[k].filed && g->tag[m->ent[k].tag].dat == p.no) e = &m->ent[k];
         if (!e) {
