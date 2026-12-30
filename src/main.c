@@ -60,10 +60,11 @@
 #include "jpaths.h"    /* m43: the missions' names */
 #include "newstage.h"  /* m59: the New stage window */
 #include "statview.h"  /* m68: the Character stats window */
+#include "saveview.h"  /* m70: the Save game tab */
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m69"
+#define TOOL_VERSION "m70"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -80,9 +81,9 @@ typedef struct {
 } Entry;
 
 /* m3b: tabs by what the files hold, each in collapsible sections */
-enum { CAT_ALL, CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_MISSION, CAT_OTHER, CAT_SOUND, CAT_N };
+enum { CAT_ALL, CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_MISSION, CAT_OTHER, CAT_SOUND, CAT_SAVE, CAT_N };
 static const char *const CAT_NAMES[CAT_N] = {
-    "All", "Characters", "Graffiti", "Stages", "Objects", "Cutscenes", "Menus & HUD", "Missions", "Other", "Sounds" };
+    "All", "Characters", "Graffiti", "Stages", "Objects", "Cutscenes", "Menus & HUD", "Missions", "Other", "Sounds", "Save game" };
 
 /* the characters by the names they have in the game (the files keep the
  * old Jet Set Radio ones, and TypeA / TypeB) */
@@ -199,7 +200,7 @@ static void classify(Entry *e)
 
 /* m3c: the tabs shown (no All, Missions or Other; their files
  * aren't listed) */
-static const int TABS[] = { CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_MISSION, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_SOUND };
+static const int TABS[] = { CAT_CHAR, CAT_GRAF, CAT_STAGE, CAT_MISSION, CAT_OBJ, CAT_EVENT, CAT_UI, CAT_SOUND, CAT_SAVE };
 #define NTABS ((int)(sizeof TABS / sizeof TABS[0]))
 static int s_tab = CAT_CHAR;
 
@@ -536,6 +537,7 @@ static void start_scan(void)
     }
     close_file();
     sv_close();                                 /* m68 */
+    gv_close();                                 /* m70 */
     s_sel_file = -1;
     SDL_LockMutex(s_mx);
     s_nfiles = 0;
@@ -2161,6 +2163,16 @@ static void open_stats(void)
     if (sv_open(&g, f ? f + 1 : NULL)) s_msg[0] = 0;
     else snprintf(s_msg, sizeof s_msg, "No character with stats in Media/Player.");
 }
+static void open_save(void)                 /* m70 */
+{
+    static int no[1000];
+    char copies[LPATH];
+    GVGame g = { s_game, game_path, no, 0, copies };
+    int i;
+    pjoin(copies, tdir(), "save_copies");
+    for (i = 0; i < s_nmis; i++) no[g.nmission++] = s_mis[i].no;
+    gv_open(&g);
+}
 static int s_delete_stage;                /* asked for: 1 once, 2 sure */
 
 static void stage_deleted(void)
@@ -2279,9 +2291,9 @@ static void mission_rows(struct nk_context *ctx, float row)
     }
 }
 
-static int stats_kept(int kept)
+static int stats_kept(int kept)               /* m70: the save's too */
 {
-    if (kept) snprintf(s_msg, sizeof s_msg, "Save the stats first (Ctrl+S), or Undo them.");
+    if (kept) snprintf(s_msg, sizeof s_msg, "Not saved yet, in %s: Save there first (Ctrl+S), or Undo.", gv_unsaved() ? "Save game" : "Character stats");
     return kept;
 }
 
@@ -2338,7 +2350,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         nk_label(ctx, "Game folder", NK_TEXT_LEFT);
         if (s_game[0] && s_found == FOUND_LAUNCHER) nk_labelf(ctx, NK_TEXT_LEFT, "%s  (the launcher's)", s_game);
         else nk_label(ctx, s_game[0] ? s_game : "(none: choose the folder with default.xbe and Media)", NK_TEXT_LEFT);
-        const int kept = sv_is_open() && sv_unsaved();       /* m68: these would lose the stats not saved */
+        const int kept = (sv_is_open() && sv_unsaved()) || gv_unsaved();       /* m68: these would lose what isn't saved */
         if (nk_button_label(ctx, "Choose...") && !stats_kept(kept)) {
             char d[LPATH];
             if (pick_folder(s_game, d)) set_game(d);
@@ -2381,7 +2393,8 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
             for (c = 0; c < NTABS; c++) {
                 char t[48];
                 int on = TABS[c] == s_tab;
-                snprintf(t, sizeof t, "%s (%d)", CAT_NAMES[TABS[c]], cnt[TABS[c]]);
+                if (TABS[c] == CAT_SAVE) snprintf(t, sizeof t, "%s%s", CAT_NAMES[CAT_SAVE], gv_unsaved() ? " *" : "");
+                else snprintf(t, sizeof t, "%s (%d)", CAT_NAMES[TABS[c]], cnt[TABS[c]]);
                 if (nk_selectable_label(ctx, t, NK_TEXT_CENTERED, &on) && on) s_tab = TABS[c];
             }
         }
@@ -2423,6 +2436,16 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         const int no = ns_draw(ctx, &g, 0, top, (float)ww, (float)wh - top, row, s_msg, sizeof s_msg);
         if (no) stage_made(no);
         return;
+    }
+
+    {                                                /* m70: the save, read again each time its tab is picked */
+        static int shown;
+        if (s_tab != CAT_SAVE) shown = 0;
+        else if (s_game[0] && !busy) {
+            if (!shown) { open_save(); shown = 1; }
+            if (sv_is_open() && !sv_unsaved()) sv_close();
+            if (!sv_is_open()) { gv_draw(ctx, 0, top, (float)ww, (float)wh - top, row, s_msg, sizeof s_msg); return; }
+        }
     }
 
     if (sv_is_open() && s_tab != CAT_CHAR) {         /* m68: another tab */
@@ -2904,6 +2927,17 @@ int main(int argc, char **argv)
                 printf("%s\n", s_msg);
             }
         }
+        if (getenv("MT_SAVE") && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {       /* m70 (tests): edits, see gv_test */
+            static int frames;
+            if (!frames++) { s_tab = CAT_SAVE; open_save(); gv_test(getenv("MT_SAVE"), s_msg, sizeof s_msg); if (!shot) break; }
+            if (frames == 8 && !getenv("MT_STAY")) {
+                SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, ww, wh, 32, SDL_PIXELFORMAT_ABGR8888);
+                SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ABGR8888, sf->pixels, sf->pitch);
+                stbi_write_png(shot, ww, wh, 4, sf->pixels, sf->pitch);
+                SDL_FreeSurface(sf);
+                break;
+            }
+        } else
         if (getenv("MT_STATS") && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {      /* m68 (tests): edits, see sv_test */
             static int frames;
             const SVGame g = sv_game();

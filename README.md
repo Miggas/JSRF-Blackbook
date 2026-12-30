@@ -14,13 +14,14 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
 - **Character stats:** stamina, cans, speed, jumping, turning, damage and more, for each character.
+- **Save game:** characters, souls, tapes, graffiti, records, the time played, and a jump to any chapter.
 - **Stages:** the whole stage in 3D. Move, copy and delete props and pieces of the map, draw grind rails, paint what each surface does, and cut openings into walls.
 - **New stages:** blank, a copy of one, or your own map from an `.obj` file, with ways in and out.
 - **Missions:** graffiti, spray cans, souls, spawns, ways out, cameras, parked cars and the crowd, changed in the whole story or in a single mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
-**Contents:** [Start](#start) · [Textures and graffiti](#textures-and-graffiti) · [Models](#models) · [Character stats](#character-stats) · [Stages](#stages) · [New stages](#new-stages) · [Missions](#missions) · [Sounds and music](#sounds-and-music) · [Build](#build) · [Support](#support) · [Credits](#credits)
+**Contents:** [Start](#start) · [Textures and graffiti](#textures-and-graffiti) · [Models](#models) · [Character stats](#character-stats) · [Save game](#save-game) · [Stages](#stages) · [New stages](#new-stages) · [Missions](#missions) · [Sounds and music](#sounds-and-music) · [Build](#build) · [Support](#support) · [Credits](#credits)
 
 ## Start
 
@@ -55,6 +56,20 @@ The 3D view shows the models that wear the picked texture, or all of the file's 
 Drag a number, or click it to type one. What's changed is amber, with the game's own number beside it. **Undo** (Ctrl+Z) takes changes back one by one, **All as in the game** all of a character's. **Save** (Ctrl+S) writes them; the game reads them when it loads the character.
 
 How high a jump goes (2 m) and how long a boost or a wallride lasts aren't there: they're in the game's program, the same for everyone. Characters that follow a recorded run use the game's built-in numbers, not these.
+
+## Save game
+
+The **Save game** tab opens JSRF Rewired's save, `Savegame/JSRFDATA.SAV` in the game folder. **Open another...** finds one anywhere else, like the older recomp's. Close the game first: it could write its own over yours.
+
+- **Story:** the time played, the Garage's song, and **Go there**, to the start of any chapter. You begin in the Garage (Shibuya Terminal in chapter 5), with whoever has joined by then; chapters 2 to 8 can start with their opening scenes. To play a chapter again, leave **Clear the graffiti** ticked.
+- **Characters:** who can be picked.
+- **Stages:** graffiti sprayed, souls and the mystery tape, stage by stage, all or none. **One soul at a time** has them by their number in the Graffiti tab.
+- **Graffiti you spray:** the one in use for each size.
+- **Test runs:** the best five of each: time or points, character and rank.
+
+**Save** (Ctrl+S) writes it, and keeps what it was in `Blackbook files/save_copies`: **Put this copy back** brings any of them back. **Restore all** doesn't touch your save. If the game has saved in the meantime, nothing is written over it.
+
+A save from a console or an emulator is signed with a key of its own: it can't be changed here. The volumes aren't there, as JSRF Rewired keeps them in its settings.
 
 ## Stages
 
