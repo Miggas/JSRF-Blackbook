@@ -59,10 +59,11 @@
 #include "jcont.h"
 #include "jpaths.h"    /* m43: the missions' names */
 #include "newstage.h"  /* m59: the New stage window */
+#include "statview.h"  /* m68: the Character stats window */
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m67"
+#define TOOL_VERSION "m68"
 #include "icon_png.h"
 
 /* ---- the files ---- */
@@ -534,6 +535,7 @@ static void start_scan(void)
         return;
     }
     close_file();
+    sv_close();                                 /* m68 */
     s_sel_file = -1;
     SDL_LockMutex(s_mx);
     s_nfiles = 0;
@@ -2147,6 +2149,18 @@ static NSGame ns_game(void)
     const NSGame g = { s_stages, s_nstages < 0 ? 0 : s_nstages, s_mis, s_nmis, game_path, store_rel, forget_rel };
     return g;
 }
+static SVGame sv_game(void)                 /* m68 */
+{
+    const SVGame g = { game_path, backup_path, store_rel, put_back, char_name };
+    return g;
+}
+static void open_stats(void)
+{
+    const SVGame g = sv_game();
+    const char *f = s_sel_file >= 0 && s_files[s_sel_file].cat == CAT_CHAR ? strrchr(s_files[s_sel_file].rel, '/') : NULL;
+    if (sv_open(&g, f ? f + 1 : NULL)) s_msg[0] = 0;
+    else snprintf(s_msg, sizeof s_msg, "No character with stats in Media/Player.");
+}
 static int s_delete_stage;                /* asked for: 1 once, 2 sure */
 
 static void stage_deleted(void)
@@ -2265,6 +2279,12 @@ static void mission_rows(struct nk_context *ctx, float row)
     }
 }
 
+static int stats_kept(int kept)
+{
+    if (kept) snprintf(s_msg, sizeof s_msg, "Save the stats first (Ctrl+S), or Undo them.");
+    return kept;
+}
+
 static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
 {
     const float row = 30, top = 128;
@@ -2275,7 +2295,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
     if (SDL_AtomicGet(&s_scan_done)) {
         SDL_AtomicSet(&s_scan_done, 0);
         SDL_LockMutex(s_mx);
-        qsort(s_files, (size_t)s_nfiles, sizeof(Entry), cmp_entry);
+        if (s_nfiles) qsort(s_files, (size_t)s_nfiles, sizeof(Entry), cmp_entry);
         SDL_UnlockMutex(s_mx);
         snprintf(s_msg, sizeof s_msg, "%s%s%d files with textures or sounds (of %d looked at).", s_restore_msg,
                  s_restore_msg[0] ? " " : "", s_nfiles, SDL_AtomicGet(&s_scan_seen));
@@ -2318,12 +2338,13 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         nk_label(ctx, "Game folder", NK_TEXT_LEFT);
         if (s_game[0] && s_found == FOUND_LAUNCHER) nk_labelf(ctx, NK_TEXT_LEFT, "%s  (the launcher's)", s_game);
         else nk_label(ctx, s_game[0] ? s_game : "(none: choose the folder with default.xbe and Media)", NK_TEXT_LEFT);
-        if (nk_button_label(ctx, "Choose...")) {
+        const int kept = sv_is_open() && sv_unsaved();       /* m68: these would lose the stats not saved */
+        if (nk_button_label(ctx, "Choose...") && !stats_kept(kept)) {
             char d[LPATH];
             if (pick_folder(s_game, d)) set_game(d);
         }
-        if (nk_button_label(ctx, busy ? "..." : "Rescan")) { start_scan(); s_restore_ask = 0; }
-        if (nk_button_label(ctx, s_restore_ask ? "Sure? Again" : "Restore all") && !busy && s_game[0]) {   /* m10 */
+        if (nk_button_label(ctx, busy ? "..." : "Rescan") && !stats_kept(kept)) { start_scan(); s_restore_ask = 0; }
+        if (nk_button_label(ctx, s_restore_ask ? "Sure? Again" : "Restore all") && !busy && s_game[0] && !stats_kept(kept)) {   /* m10 */
             int n = restore_all(0, NULL), bad = 0;
             if (!n) { snprintf(s_msg, sizeof s_msg, "Nothing to restore: no file is modded."); s_restore_ask = 0; }
             else if (!s_restore_ask) {
@@ -2404,6 +2425,15 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
         return;
     }
 
+    if (sv_is_open() && s_tab != CAT_CHAR) {         /* m68: another tab */
+        if (sv_unsaved()) { s_tab = CAT_CHAR; snprintf(s_msg, sizeof s_msg, "Not saved yet: Save (Ctrl+S) first, or Back twice to leave the changes."); }
+        else sv_close();
+    }
+    if (sv_is_open()) {
+        sv_draw(ctx, 0, top, (float)ww, (float)wh - top, row, s_msg, sizeof s_msg);
+        return;
+    }
+
     /* the files: the tab's, in collapsible sections */
     thumbs_new_frame();                              /* m22 */
     if (nk_begin_titled(ctx, "Files", s_tab == CAT_MISSION ? "Missions: search by name, number or stage" : "Files", nk_rect(0, top, s_tab == CAT_MISSION ? (float)ww : LW_FILES, (float)wh - top), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
@@ -2430,6 +2460,7 @@ static void draw(struct nk_context *ctx, SDL_Renderer *ren, int ww, int wh)
                 if (nk_selectable_label(ctx, lb, NK_TEXT_LEFT, &sel) && !busy) open_stage(s_stages[i].name, s_stages[i].custom);
             }
         }
+        if (s_tab == CAT_CHAR && s_game[0] && nk_button_label(ctx, "Character stats...") && !busy && may_leave_paint()) open_stats();     /* m68 */
         if (s_tab == CAT_MISSION && s_game[0] && !busy) mission_rows(ctx, row);   /* m43 */
         SDL_LockMutex(s_mx);
         if (capview < s_nfiles) {
@@ -2873,6 +2904,18 @@ int main(int argc, char **argv)
                 printf("%s\n", s_msg);
             }
         }
+        if (getenv("MT_STATS") && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done)) {      /* m68 (tests): edits, see sv_test */
+            static int frames;
+            const SVGame g = sv_game();
+            if (!frames++) { s_tab = CAT_CHAR; if (!sv_open(&g, NULL)) { printf("no stats\n"); break; } sv_test(getenv("MT_STATS"), s_msg, sizeof s_msg); if (!shot) break; }
+            if (frames == 8 && !getenv("MT_STAY")) {
+                SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, ww, wh, 32, SDL_PIXELFORMAT_ABGR8888);
+                SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ABGR8888, sf->pixels, sf->pitch);
+                stbi_write_png(shot, ww, wh, 4, sf->pixels, sf->pitch);
+                SDL_FreeSurface(sf);
+                break;
+            }
+        } else
         if (shot && getenv("MT_STAGE") && !s_stage_view && !SDL_AtomicGet(&s_scan_busy) && !SDL_AtomicGet(&s_scan_done) && s_nfiles) {
             static int tried;                          /* m26 (tests): a stage in the viewer, MT_CAM "x,y,z,yaw,pitch", MT_LAYERS "vpcr" */
             if (!tried) {

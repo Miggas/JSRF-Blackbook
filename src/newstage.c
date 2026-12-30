@@ -281,7 +281,7 @@ int ns_make(const NSGame *g, int from, int stage, int how, char *msg, size_t msg
         if (out.missing) { const size_t e = strlen(msg); snprintf(msg + e, msgn - e, " %d texture%s couldn't be read (%s).", out.missing, out.missing == 1 ? "" : "s", out.lost); }
         for (i = 0, n = 0; i < out.ndat; i++) n += out.dat[i].n;
         if (n > 24u << 20) { const size_t e = strlen(msg); snprintf(msg + e, msgn - e, " Its models and textures are %d MB, where Stg11's are 15: smaller textures would help if the game can't take it.", (int)(n >> 20)); }
-        if (out.dense > 500) { const size_t e = strlen(msg); snprintf(msg + e, msgn - e, " Its collision is very fine: up to %d faces in one place, where Stg11 has 350 at most. It can stop the game: give it a simpler one.", out.dense); }
+        if (out.dense > 500) { const size_t e = strlen(msg); snprintf(msg + e, msgn - e, " Its collision is very fine: up to %d faces in one place, where Stg11 has 350 at most. JSRF Rewired p300 and later take it; anything older can stop: a simpler one is safer.", out.dense); }
         jimp_free(&out);
         return instead ? instead : no;
     }

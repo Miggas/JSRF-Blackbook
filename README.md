@@ -13,13 +13,14 @@ It edits the game's own files in their own formats, for [JSRF Rewired](https://g
 
 - **Textures and graffiti:** export and import as PNG, or paint on them here, on the picture or straight on the 3D model.
 - **Models:** export to Blender and import back, rigged characters included; materials and colours.
+- **Character stats:** stamina, cans, speed, jumping, turning, damage and more, for each character.
 - **Stages:** the whole stage in 3D. Move, copy and delete props and pieces of the map, draw grind rails, paint what each surface does, and cut openings into walls.
 - **New stages:** blank, a copy of one, or your own map from an `.obj` file, with ways in and out.
 - **Missions:** graffiti, spray cans, souls, spawns, ways out, cameras, parked cars and the crowd, changed in the whole story or in a single mission.
 - **Sounds and music:** listen, export, and replace with a WAV of any length.
 - **Safe to try:** the original of every file you change is kept, and one button puts it all back.
 
-**Contents:** [Start](#start) · [Textures and graffiti](#textures-and-graffiti) · [Models](#models) · [Stages](#stages) · [New stages](#new-stages) · [Missions](#missions) · [Sounds and music](#sounds-and-music) · [Build](#build) · [Support](#support) · [Credits](#credits)
+**Contents:** [Start](#start) · [Textures and graffiti](#textures-and-graffiti) · [Models](#models) · [Character stats](#character-stats) · [Stages](#stages) · [New stages](#new-stages) · [Missions](#missions) · [Sounds and music](#sounds-and-music) · [Build](#build) · [Support](#support) · [Credits](#credits)
 
 ## Start
 
@@ -46,6 +47,14 @@ The 3D view shows the models that wear the picked texture, or all of the file's 
 - **Import** reads whichever of the two you saved last, or drop one on the window. Keep the material names (`mat0`, `mat1`...). An `.smd` keeps its own weights; with an `.obj` they are taken from the nearest original vertices, which is fine for a character edited in place. At most 65535 vertices.
 - **Materials:** colour and kind of shading for each part, previewed in the 3D view.
 - **Bounds:** the sphere the game draws the model within. If a bigger model disappears too early, press **Fit** or **Bigger**.
+
+## Character stats
+
+**Character stats...**, at the top of the **Characters** list, has the numbers behind each character: stamina and cans, speeds, jump height and time, turning, how near a rail has to be, and what each kind of hit takes. **Advanced** has the finer ones: slopes, the air, half-pipes, walls, and moving with the invincible item.
+
+Drag a number, or click it to type one. What's changed is amber, with the game's own number beside it. **Undo** (Ctrl+Z) takes changes back one by one, **All as in the game** all of a character's. **Save** (Ctrl+S) writes them; the game reads them when it loads the character.
+
+How long a boost or a wallride lasts isn't there: that's in the game's program, the same for everyone. Characters that follow a recorded run use the game's built-in numbers, not these.
 
 ## Stages
 
@@ -112,7 +121,7 @@ A new stage has no map on the pause screen, which may show another place's name,
 Choose the file, or drop it on the **Stages** list. The window says how big the map will be in the game: somebody there is 18 high. **Scale** starts at 10, for a map made in metres. From Blender, export with materials and leave the axes as they are (Y up); faces don't have to be triangles. **Z is up in it** is for files that have it so. **Mirror it** and **Seen from both sides** are for maps that come out the wrong way round or full of holes.
 
 - **Textures** come from the .mtl file beside it (PNG, JPG, TGA, BMP), made square and up to the size you pick. One with transparent parts is seen through. A map can have 240, each used by any number of faces. A material without one gets its colour.
-- **Collision** is made from every face, by the way it faces: floor, wall or ceiling. A detailed map should have a simpler one of its own: in `name_collision.obj` beside `name.obj`, or as objects in the same file with `collision` in their name, along with `nocol` in the names of what's only seen. The game can stop where too many faces are close together, and you're told when it's far more than its own stages have.
+- **Collision** is made from every face, by the way it faces: floor, wall or ceiling. A detailed map should have a simpler one of its own: in `name_collision.obj` beside `name.obj`, or as objects in the same file with `collision` in their name, along with `nocol` in the names of what's only seen. Where too many faces are close together the game can stop (JSRF Rewired p300 and later don't), and you're told when it's far more than its own stages have.
 - **Names** of objects or materials say more: `halfpipe`, `wallride`, `stairs`, `ramp`, `untouchable`, and `surf_` with a number for a surface by its number.
 - **Rails** are lines (edges without faces), in the file or in `name_rails.obj`: metal, or `concrete` or `cable` by the object's name.
 - **The start** is where an object called `Spawn` is, or on a low floor near the middle with room round it. Everything else a mission has is added in the tool: it starts with one way out, back to the mission you picked.
