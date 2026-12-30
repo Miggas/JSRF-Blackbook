@@ -3,7 +3,6 @@
 #include <string.h>
 #include "jstats.h"
 
-#define BLOCK 0x1E0             /* as far as what's named here goes */
 #define KMH 21.6f               /* a speed of 1 is 0.1 m a frame, 60 a second */
 #define DEG (360.0f / 65536.0f)
 
@@ -30,8 +29,10 @@ static const JStat S[] = {
     { 0x64, 0, JC_SPEED, 1, "x", "Speed onto a rail or wall", "Their speed is multiplied by this as a grind or wallride starts.", 0.1f, 10, 0.05f },
     { 0x54, 0, JC_SPEED, KMH, "km/h", "Speed with police on them", "While they hang on.", 1, 500, 1 },
 
-    { 0x5C, 0, JC_JUMP, 0.1f, "m", "Jump height", "Of a full jump.", 0.1f, 50, 0.1f },
-    { 0x60, 1, JC_JUMP, 1 / 60.0f, "s", "Jump time", "Up and back down. Longer floats more.", 0.2f, 10, 0.05f },
+    /* the jump itself is a curve in the program (g_jumpCurvePoints, 2 m high), stretched over the time below; 0x5C, 20 in the game's
+     * files, only sets the drop once it's over, or off an edge: over 0x60's frames less 0x78's share */
+    { 0x5C, 0, JC_JUMP, 5, "%", "Fall strength", "How hard they drop after a jump or off an edge.", 5, 1000, 5 },
+    { 0x60, 1, JC_JUMP, 1 / 60.0f, "s", "Jump time", "Up and down, always 2 m high. Longer falls softer too. A trick jump lasts as its trick does.", 0.2f, 10, 0.05f },
     MOVE(0x108, 0, JC_JUMP, 1, "", "Turning when slow", "Added to the turning at top speed, the more the slower they go.", 0, 10, 0.05f),
     MOVE(0x104, 0, JC_JUMP, 1, "", "Turning at top speed", "", 0, 10, 0.05f),
     MOVE(0x128, 1, JC_JUMP, DEG * 60, "deg/s", "Turning in the air", "", 0, 720, 1),
@@ -63,7 +64,7 @@ static const JStat S[] = {
     { 0x88, 0, JC_AIR, KMH * 60, "km/h a s", "Braking in the air", "The stick held backwards.", 0, 2000, 1 },
     MOVE(0x12C, 1, JC_AIR, DEG, "deg", "Air brake from", "The stick this far off the way they go brakes.", 1, 179, 1),
     MOVE(0x124, 1, JC_AIR, DEG, "deg", "Air turn from", "Less than this off, they don't turn.", 0, 90, 1),
-    { 0x78, 0, JC_AIR, 100, "%", "Jump: part spent rising", "The rest is the way down.", 10, 90, 1 },
+    { 0x80, 0, JC_AIR, KMH, "km/h", "Fastest fall", "", 1, 500, 1 },
     { 0x7C, 1, JC_AIR, 1 / 60.0f, "s", "Shortest jump", "The button let go sooner still rises for this long.", 0, 10, 0.02f },
     { 0x8C, 1, JC_AIR, 1 / 60.0f, "s", "Jump with police on them", "How long it rises.", 0, 10, 0.02f },
     { 0x6C, 0, JC_AIR, KMH, "km/h", "Knocked back: fastest fall", "", 1, 1000, 1 },
@@ -71,7 +72,6 @@ static const JStat S[] = {
     { 0x94, 1, JC_AIR, 1 / 60.0f, "s", "Knocked back: how long", "", 0.1f, 10, 0.05f },
     { 0x14, 0, JC_AIR, 1, "s", "Time down", "On the floor after being knocked down.", 0.05f, 60, 0.1f },
 
-    { 0x80, 0, JC_PIPE, KMH, "km/h", "Fastest fall", "Back down from the air over one.", 1, 500, 1 },
     { 0x98, 0, JC_PIPE, KMH, "km/h", "Air trick from", "Out of the top at this speed or more, it's a trick.", 0, 500, 0.5f },
     MOVE(0xDC, 0, JC_PIPE, KMH, "km/h", "Half-pipe: steering from", "Slower than this on the steep part, they turn down it.", 0, 500, 1),
     MOVE(0xEC, 0, JC_PIPE, KMH, "km/h", "Half-pipe: steering near the top from", "", 0, 500, 1),
@@ -105,7 +105,7 @@ static int first(const uint8_t *b, size_t n, const char *magic, size_t *at, size
 long jc_find(const uint8_t *b, size_t n)
 {
     size_t a, an, s, sn;
-    if (!first(b, n, "MULT", &a, &an) || !first(b + a, an, "NORM", &s, &sn) || sn < BLOCK) return -1;
+    if (!first(b, n, "MULT", &a, &an) || !first(b + a, an, "NORM", &s, &sn) || sn < JC_BLOCK) return -1;
     return (long)(a + s);
 }
 

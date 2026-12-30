@@ -50,11 +50,11 @@ The 3D view shows the models that wear the picked texture, or all of the file's 
 
 ## Character stats
 
-**Character stats...**, at the top of the **Characters** list, has the numbers behind each character: stamina and cans, speeds, jump height and time, turning, how near a rail has to be, and what each kind of hit takes. **Advanced** has the finer ones: slopes, the air, half-pipes, walls, and moving with the invincible item.
+**Character stats...**, at the top of the **Characters** list, has the numbers behind each character: stamina and cans, speeds, jump time, how hard they fall, turning, how near a rail has to be, and what each kind of hit takes. **Advanced** has the finer ones: slopes, the air, half-pipes, walls, and moving with the invincible item.
 
 Drag a number, or click it to type one. What's changed is amber, with the game's own number beside it. **Undo** (Ctrl+Z) takes changes back one by one, **All as in the game** all of a character's. **Save** (Ctrl+S) writes them; the game reads them when it loads the character.
 
-How long a boost or a wallride lasts isn't there: that's in the game's program, the same for everyone. Characters that follow a recorded run use the game's built-in numbers, not these.
+How high a jump goes (2 m) and how long a boost or a wallride lasts aren't there: they're in the game's program, the same for everyone. Characters that follow a recorded run use the game's built-in numbers, not these.
 
 ## Stages
 

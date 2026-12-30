@@ -15,6 +15,8 @@ typedef struct {
     float lo, hi, step;             /* as shown; what a file has beyond them is let be */
 } JStat;
 
+#define JC_BLOCK 0x1E0             /* as far as what is named here goes */
+
 extern const char *const jc_groups[JC_GROUPS];
 int          jc_count(void);
 const JStat *jc_stat(int i);

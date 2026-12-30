@@ -63,7 +63,7 @@
 #include <sys/stat.h>
 #include "util.h"
 
-#define TOOL_VERSION "m68"
+#define TOOL_VERSION "m69"
 #include "icon_png.h"
 
 /* ---- the files ---- */

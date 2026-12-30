@@ -99,19 +99,23 @@ void sv_close(void)
 int sv_is_open(void) { return on; }
 int sv_unsaved(void) { int i, n = 0; for (i = 0; i < nw; i++) n += changed(&W[i]); return n; }
 
+static void step(int who, int at, const uint8_t *was, int more)
+{
+    if (nu == capu) U = (Step *)realloc(U, sizeof *U * (size_t)(capu = capu ? capu * 2 : 256));
+    U[nu].who = who; U[nu].at = at; U[nu].more = more;
+    memcpy(U[nu++].was, was, 4);
+    leaving = 0;
+}
+
 /* 1 changed. drag: more of the change the mouse is making, one step with it */
 static int set(int who, const JStat *s, float v, int drag, int more)
 {
     uint8_t was[4], *b = block(&W[who]);
     memcpy(was, b + s->at, 4);
     if (!jc_set(b, first(&W[who]), s, v)) return 0;
-    leaving = 0;
     if (drag && held >= 0 && held == nu - 1 && U[held].who == who && U[held].at == s->at) return 1;
-    if (nu == capu) U = (Step *)realloc(U, sizeof *U * (size_t)(capu = capu ? capu * 2 : 256));
-    U[nu].who = who; U[nu].at = s->at; U[nu].more = more;
-    memcpy(U[nu].was, was, 4);
-    held = drag ? nu : -1;
-    nu++;
+    step(who, s->at, was, more);
+    held = drag ? nu - 1 : -1;
     return 1;
 }
 
@@ -128,10 +132,16 @@ static void undo(void)
     leaving = 0;
 }
 
+/* the whole block, what isn't listed too */
 static void reset(int who)
 {
-    int i, n = 0;
-    for (i = 0; i < jc_count(); i++) n += set(who, jc_stat(i), jc_get(first(&W[who]), jc_stat(i)), 0, n > 0);
+    uint8_t *b = block(&W[who]);
+    const uint8_t *o = first(&W[who]);
+    int at, n = 0;
+    for (at = 0; at < JC_BLOCK; at += 4) if (memcmp(b + at, o + at, 4)) {
+        step(who, at, b + at, n++ > 0);
+        memcpy(b + at, o + at, 4);
+    }
     held = -1;
 }
 
